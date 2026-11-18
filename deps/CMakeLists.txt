@@ -129,9 +129,10 @@ external_dependency(nda
 
 # -- cppdlr --
 external_dependency(cppdlr
-  GIT_REPO https://github.com/flatironinstitute/cppdlr
+  # local clone, branch triqs-dlr2d = upstream main 712c1d1: no tag has the odd-rank symmetrized grids (4c49c19)
+  GIT_REPO file:///mnt/home/ahardy/cppdlr
   VERSION 1.1
-  GIT_TAG main
+  GIT_TAG triqs-dlr2d
 )
 
 # -- cppdlr2d --
