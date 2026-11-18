@@ -149,7 +149,7 @@ if(TRIQS_WITH_NFFT)
   set(FINUFFT_ARCH_FLAGS "")
   external_dependency(finufft
     GIT_REPO https://github.com/diamondinoia/finufft
-    GIT_TAG experimental
+    GIT_TAG master   # experimental was deleted upstream; master carries its xsimd fixes (6f6ddd3)
     BUILD_ALWAYS
     EXCLUDE_FROM_ALL
   )
