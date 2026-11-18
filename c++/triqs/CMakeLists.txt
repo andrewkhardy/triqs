@@ -91,7 +91,8 @@ target_link_libraries(triqs PUBLIC cppdlr2d::cppdlr2d_c)
 if(TRIQS_WITH_NFFT)
   target_link_libraries(triqs PUBLIC finufft xsimd poet::poet)
   target_compile_definitions(triqs PUBLIC TRIQS_WITH_NFFT)
-  install(TARGETS finufft xsimd poet EXPORT triqs-targets)
+  # finufft >= 2.6 declares its headers as a file set, which an exported target must install
+  install(TARGETS finufft xsimd poet EXPORT triqs-targets FILE_SET HEADERS DESTINATION ${CMAKE_INSTALL_INCLUDEDIR})
   # finufft privately links ducc0 and finufft_common static libraries; consumers need them at link time
   install(FILES $<TARGET_FILE:ducc0> $<TARGET_FILE:finufft_common> DESTINATION ${CMAKE_INSTALL_LIBDIR})
   # finufft's own install interface names finufft_common and finufft_fftlibs, which
