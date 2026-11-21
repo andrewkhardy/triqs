@@ -129,7 +129,8 @@ external_dependency(nda
 
 # -- cppdlr --
 external_dependency(cppdlr
-  # local clone, branch triqs-dlr2d = upstream main 712c1d1: no tag has the odd-rank symmetrized grids (4c49c19)
+  # local clone, branch triqs-dlr2d = upstream main 712c1d1 (no tag has the odd-rank symmetrized grids, 4c49c19)
+  # + the truncated values -> coefficients solve (imfreq_ops rcond), which the DLR meshes use with rcond = eps
   GIT_REPO file:///mnt/home/ahardy/cppdlr
   VERSION 1.1
   GIT_TAG triqs-dlr2d
