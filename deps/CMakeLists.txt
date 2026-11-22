@@ -129,11 +129,12 @@ external_dependency(nda
 
 # -- cppdlr --
 external_dependency(cppdlr
-  # local clone, branch triqs-dlr2d = upstream main 712c1d1 (no tag has the odd-rank symmetrized grids, 4c49c19)
-  # + the truncated values -> coefficients solve (imfreq_ops rcond), which the DLR meshes use with rcond = eps
+  # local clone, branch triqs-dlr2d-nodes = upstream main 712c1d1 (no tag has the odd-rank symmetrized grids, 4c49c19)
+  # + one extra mirror pair of Matsubara nodes on symmetrized bosonic grids (niom = r + 2, least squares), which
+  # removes the badly conditioned grids (e.g. lambda = 10440, eps = 1e-11) without any cutoff in the solve
   GIT_REPO file:///mnt/home/ahardy/cppdlr
   VERSION 1.1
-  GIT_TAG triqs-dlr2d
+  GIT_TAG triqs-dlr2d-nodes
 )
 
 # -- cppdlr2d --

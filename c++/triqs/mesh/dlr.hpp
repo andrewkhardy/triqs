@@ -157,7 +157,7 @@ namespace triqs::mesh {
        : dlr(beta, statistic, w_max, eps, symmetrize,
              detail::dlr_ops{.freq = dlr_freq,
                              .imt  = {w_max * beta, dlr_freq, symmetrize},
-                             .imf  = {w_max * beta, dlr_freq, static_cast<cppdlr::statistic_t>(statistic), symmetrize, eps}}) {}
+                             .imf  = {w_max * beta, dlr_freq, static_cast<cppdlr::statistic_t>(statistic), symmetrize}}) {}
 
     // Construct a DLR mesh with given DLR operations.
     dlr(double beta, statistic_enum statistic, double w_max, double eps, bool symmetrize, detail::dlr_ops ops)
@@ -390,10 +390,6 @@ namespace triqs::mesh {
       auto freq = h5::read<nda::vector<double>>(gr, "dlr_freq");
       auto imt  = h5::read<cppdlr::imtime_ops>(gr, "dlr_it");
       auto imf  = h5::read<cppdlr::imfreq_ops>(gr, "dlr_if");
-      // Files written before cppdlr had the truncated values -> coefficients solve: use it here as well
-      if (imf.get_rcond() == 0)
-        imf = cppdlr::imfreq_ops(imf.lambda(), freq, imf.get_statistic(), imf.get_ifnodes(), imf.get_cf2if(), imf.get_if2cf_lu(), imf.get_if2cf_piv(),
-                                 epsilon);
       m         = dlr(b, stat, wmax, epsilon, sym, {.freq = freq, .imt = imt, .imf = imf});
     }
 
