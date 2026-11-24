@@ -25,6 +25,7 @@
 
 #include "./concepts.hpp"
 #include "./mc_generic.hpp"
+#include "../stat/log_binning.hpp"
 #include "../utility/signal_handler.hpp"
 #include "../utility/timestamp.hpp"
 
@@ -36,12 +37,14 @@
 #include <nda/macros.hpp>
 
 #include <algorithm>
+#include <cmath>
 #include <complex>
 #include <cstdint>
 #include <functional>
 #include <iostream>
 #include <memory>
 #include <stdexcept>
+#include <tuple>
 
 namespace triqs::mc_tools {
 
@@ -53,13 +56,20 @@ namespace triqs::mc_tools {
     // set the initial sign if specified
     if (params.initial_sign != default_initial_sign) sign_ = params.initial_sign;
 
-    // reset move statistics; time the moves only where their durations are reported
-    moves_.clear_statistics();
+    // reset move statistics, measure count and phase timer (accumulate_auto_cycle continues them); time the moves only
+    // where their durations are reported
+    auto &phase_timer = params.phase == mc_phase::warmup ? warmup_timer_ : acc_timer_;
+    if (not resume_counters_) {
+      moves_.clear_statistics();
+      nmeasures_done_ = 0;
+      phase_timer.reset();
+    }
     moves_.set_timed(verbosity_lvl_ >= 4);
 
-    // start timer
+    // start timers
     run_timer_ = {};
     run_timer_.start();
+    phase_timer.start();
 
     // start signal handler
     triqs::signal_handler::start();
@@ -78,7 +88,6 @@ namespace triqs::mc_tools {
     double next_check_except   = params.check_exception_interval;
     double next_check_cycles   = params.check_cycles_interval;
     percentage_done_           = stop_flag ? 100 : 0;
-    nmeasures_done_            = 0;
 
     // run simulation
     for (; !stop_flag; ++cycle_counter) {
@@ -148,14 +157,9 @@ namespace triqs::mc_tools {
       stop_flag |= (params.stop_callback() || triqs::signal_handler::received());
     }
 
-    // stop timer
+    // stop timers
     run_timer_.stop();
-
-    // update phase-specific timer
-    switch (params.phase) {
-      case mc_phase::warmup: warmup_timer_ = run_timer_; break;
-      case mc_phase::accumulation: acc_timer_ = run_timer_; break;
-    }
+    phase_timer.stop();
 
     // update statistics
     --cycle_counter;
@@ -198,6 +202,80 @@ namespace triqs::mc_tools {
     p.enable_calibration = false;
     p.phase              = mc_phase::accumulation;
     return run(p);
+  }
+
+  template <DoubleOrComplex MCSignType>
+  int mc_generic<MCSignType>::measure_autocorrelation(run_param_t const &params, std::function<void(std::vector<double> &)> observables) {
+    std::vector<double> x;
+    std::vector<stat::log_binning<double>> series;
+    auto p             = params;
+    p.cycle_length     = 1;
+    p.after_cycle_duty = [&, duty = params.after_cycle_duty] {
+      duty();
+      observables(x);
+      if (series.empty()) series.assign(x.size(), stat::log_binning<double>{0.0, -1});
+      for (std::size_t i = 0; i < x.size(); ++i) series[i] << x[i];
+    };
+    int const status = warmup(p);
+
+    double tau_int = 0;
+    bool resolved  = !series.empty();
+    for (auto const &s : series) {
+      auto [mean, errs, taus, effs] = s.mean_errors_and_taus(params.comm, 64);
+      if (taus.empty()) resolved = false;
+      else if (std::isfinite(taus.back()))
+        tau_int = std::max(tau_int, taus.back());
+    }
+    cycle_length_.tau          = resolved && tau_int > 0 ? 0.5 / std::atanh(1 / (1 + 2 * tau_int)) : 0.0;
+    cycle_length_.tau_resolved = resolved;
+    return status;
+  }
+
+  template <DoubleOrComplex MCSignType> int mc_generic<MCSignType>::accumulate_auto_cycle(run_param_t const &params, std::int64_t max_length) {
+    EXPECTS(params.ncycles >= 0 and max_length > 0);
+    struct resume_guard {
+      bool &on;
+      ~resume_guard() { on = false; }
+    } guard{resume_counters_};
+
+    // n cycles of L moves: the status, the seconds per cycle over all ranks, and whether every rank did all of them
+    auto stretch = [&](std::int64_t n, std::int64_t L) {
+      auto p           = params;
+      p.ncycles        = n;
+      p.cycle_length   = L;
+      auto const c0    = ncycles_done_;
+      int const status = accumulate(p);
+      resume_counters_ = true;
+      double const t   = mpi::all_reduce(double(run_timer_), params.comm)
+         / std::max(mpi::all_reduce(double(ncycles_done_ - c0), params.comm), 1.0);
+      return std::tuple{status, t, mpi::all_reduce(int(status == 0), params.comm, MPI_MIN) == 1};
+    };
+
+    double const tau         = cycle_length_.tau;
+    std::int64_t const L1    = std::clamp<std::int64_t>(std::llround(tau), 1, max_length);
+    std::int64_t const n_cal = std::max<std::int64_t>(2, params.ncycles / 20);
+    cycle_length_.length        = L1;
+    cycle_length_.measure_moves = 0;
+    if (params.ncycles < n_cal) return std::get<0>(stretch(params.ncycles, L1));
+
+    auto [status, t1, go] = stretch(n_cal / 2, L1);
+    if (not go) return status;
+    double t2                = 0;
+    std::tie(status, t2, go) = stretch(n_cal - n_cal / 2, 2 * L1);
+    if (not go) return status;
+
+    double const t_move = (t2 - t1) / L1;
+    if (t_move > 0) {
+      double const m = std::max(0.0, t1 / t_move - L1);
+      auto cost      = [tau, m](std::int64_t L) { return tau > 0 ? (L + m) / std::tanh(L / (2 * tau)) : L + m; };
+      std::int64_t best = 1;
+      for (std::int64_t L = 2, L_max = std::min<std::int64_t>(max_length, std::llround(10 * (tau + m)) + 1); L <= L_max; ++L)
+        if (cost(L) < cost(best)) best = L;
+      cycle_length_.length        = best;
+      cycle_length_.measure_moves = m;
+    }
+    if (params.ncycles > n_cal) status = std::get<0>(stretch(params.ncycles - n_cal, cycle_length_.length));
+    return status;
   }
 
   template <DoubleOrComplex MCSignType>

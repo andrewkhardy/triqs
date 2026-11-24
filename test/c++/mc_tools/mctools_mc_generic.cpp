@@ -212,6 +212,60 @@ TEST_F(TRIQSMCTools, MCGenericCommunicatorSeeding) {
   for (int i = 0; i < 100; ++i) EXPECT_DOUBLE_EQ(mc_keyed.get_rng()(), rng());
 }
 
+// x = +-1, redrawn at random by an accepted move (probability q): <x_t x_{t+k}> = (1 - q)^k, so tau = -1 / ln(1 - q) moves.
+struct move_redraw {
+  std::reference_wrapper<int> x;
+  std::reference_wrapper<triqs::mc_tools::random_generator> rng;
+  double q;
+  int new_x = 1;
+  double attempt() {
+    new_x = rng.get()(2) == 0 ? -1 : 1;
+    return q;
+  }
+  double accept() {
+    x.get() = new_x;
+    return 1.0;
+  }
+};
+
+TEST(TRIQSMCToolsAutoCycle, AutocorrelationAndCycleLength) {
+  double const q = 0.05, tau = -1 / std::log(1 - q); // 19.5 moves
+  int x          = 1;
+  triqs::mc_tools::mc_generic<double> mc{"mt19937_64", 0x12af5988ull, 0};
+  mc.add_move(move_redraw{x, mc.get_rng(), q}, "redraw");
+  auto params                        = mc.get_run_params();
+  params.continue_after_ncycles_done = false; // exact cycle counts
+
+  // a constant observable has no tau and must not spoil that of x; the log binning's last level, of 64 to 128 bins,
+  // gives tau to about 20 %
+  params.ncycles = 2'000'000;
+  EXPECT_EQ(mc.measure_autocorrelation(params, [&x](std::vector<double> &v) { v = {1.0, double(x)}; }), 0);
+  auto const &cl = mc.get_cycle_length();
+  EXPECT_TRUE(cl.tau_resolved);
+  EXPECT_NEAR(cl.tau, tau, 0.5 * tau);
+
+  // 100 calibration cycles (50 of L1 = round(tau) moves, 50 of 2 L1), then 1900 of the chosen length, all measured
+  params.ncycles      = 2000;
+  auto const id0      = mc.get_config_id();
+  std::int64_t const L1 = std::llround(cl.tau);
+  EXPECT_EQ(mc.accumulate_auto_cycle(params, 1000), 0);
+  EXPECT_GE(cl.length, 1);
+  EXPECT_LE(cl.length, 1000);
+  EXPECT_EQ(mc.get_nmeasures(), 2000);
+  EXPECT_EQ(mc.get_config_id() - id0, 50 * L1 + 50 * 2 * L1 + 1900 * cl.length);
+
+  // a later run counts afresh
+  params.ncycles = 10;
+  EXPECT_EQ(mc.accumulate(params), 0);
+  EXPECT_EQ(mc.get_nmeasures(), 10);
+
+  // fewer than 64 samples: unresolved
+  params.ncycles = 50;
+  EXPECT_EQ(mc.measure_autocorrelation(params, [&x](std::vector<double> &v) { v = {double(x)}; }), 0);
+  EXPECT_FALSE(cl.tau_resolved);
+  EXPECT_EQ(cl.tau, 0);
+}
+
 TEST_F(TRIQSMCTools, MCGenericPropagateException) {
   if (comm.size() != 1) {
     auto params                     = mc.get_run_params();

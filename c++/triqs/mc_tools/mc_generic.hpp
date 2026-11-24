@@ -165,6 +165,21 @@ namespace triqs::mc_tools {
       double check_cycles_interval = 1;
     };
 
+    /// Cycle length chosen at run time (see measure_autocorrelation() and accumulate_auto_cycle()).
+    struct cycle_length_t {
+      /// Moves per cycle chosen by the last accumulate_auto_cycle().
+      std::int64_t length = 0;
+
+      /// Exponential autocorrelation time of the observables in moves, from the last measure_autocorrelation().
+      double tau = 0;
+
+      /// Did that series hold the 64 samples a log binning needs to give tau? If not, tau = 0.
+      bool tau_resolved = false;
+
+      /// Fixed time of a cycle (its measurements and after-cycle duty) in units of the time of one move.
+      double measure_moves = 0;
+    };
+
     /**
      * @brief Construct a generic Monte Carlo class.
      *
@@ -270,6 +285,41 @@ namespace triqs::mc_tools {
      * returned true, 2 if it has been stopped due to a signal.
      */
     int accumulate(run_param_t const &params);
+
+    /**
+     * @brief Warmup in cycles of one move that measures the autocorrelation time of some observables.
+     *
+     * @details Runs `params.ncycles` cycles of one move without measurements (`params.cycle_length` is ignored) and,
+     * after each and after `params.after_cycle_duty`, lets `observables` fill a vector with the current values (the same
+     * number on every rank). tau is the largest exponential decay time over the components, in moves, from a log
+     * binning of every rank's series, 1 + 2 tau_int = coth(1 / (2 tau)); a component without fluctuations is skipped.
+     * It goes to get_cycle_length() for accumulate_auto_cycle(). Fewer than 64 cycles give tau = 0 and
+     * tau_resolved = false. The series should be many tau long: the estimate is that of the longest bins.
+     *
+     * @param params User-provided MC simulation parameters (see run_param_t).
+     * @param observables Fills its argument with the observables of the current configuration.
+     * @return As warmup().
+     */
+    int measure_autocorrelation(run_param_t const &params, std::function<void(std::vector<double> &)> observables);
+
+    /**
+     * @brief Run the accumulation phase at the cycle length that minimises the time per independent measurement.
+     *
+     * @details A cycle of L moves takes t_fixed + L t_move. The first twentieth of `params.ncycles` (at least 2 cycles),
+     * half at L1 = round(tau) and half at 2 L1 moves per cycle, gives both, averaged over the ranks, and m = t_fixed /
+     * t_move. The other cycles run at the L in [1, max_length] that minimises (L + m) coth(L / (2 tau)), the same on every
+     * rank (L1 if the timing does not resolve a move). tau is that of the last measure_autocorrelation(). Every cycle is
+     * measured; the measure count, accumulation time and move statistics cover all stretches. The choice is in
+     * get_cycle_length().
+     *
+     * @param params User-provided MC simulation parameters (see run_param_t): `params.ncycles` >= 0, `params.cycle_length` is ignored.
+     * @param max_length Largest cycle length to choose.
+     * @return As accumulate().
+     */
+    int accumulate_auto_cycle(run_param_t const &params, std::int64_t max_length = 10'000'000);
+
+    /// Get the cycle length chosen at run time and the numbers it was chosen from (see cycle_length_t).
+    [[nodiscard]] cycle_length_t const &get_cycle_length() const { return cycle_length_; }
 
     /**
      * @brief Run a generic MC simulation.
@@ -448,6 +498,9 @@ namespace triqs::mc_tools {
     double percentage_done_{0};
     std::int64_t config_id_{0};
     int verbosity_lvl_{0};
+    cycle_length_t cycle_length_;
+    // run() continues the phase timer, measure count and move statistics instead of resetting them
+    bool resume_counters_{false};
   };
 
   // Explicit template instantiation declarations.
