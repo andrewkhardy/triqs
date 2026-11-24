@@ -31,7 +31,8 @@ def make_gf_dlr_imfreq(g_iw, w_max=None, eps=1e-10, w_max_init=1.0, w_max_max=20
     g_iw : Gf or BlockGf
         Input Green's function on MeshImFreq.
     w_max : float, optional
-        DLR frequency cutoff. If provided, used directly.
+        DLR frequency cutoff. If provided, used directly: g_iw is sampled at its nodes without a check, as a measured
+        (noisy) result is resampled. A solver input goes through dlr_inputs, which checks.
         If None, automatically determined by increasing w_max until the
         DLR round-trip reproduces the input within eps.
     eps : float, optional
@@ -81,7 +82,7 @@ def _check_round_trip(g_iw, dlr_mesh):
         err = _round_trip_error(g_iw, dlr_mesh)
     if not err < dlr_mesh.eps:
         raise ValueError(
-            f"make_gf_dlr_imfreq: the DLR grid of w_max = {dlr_mesh.w_max} misses g_iw by {err:.2e} > eps = "
+            f"dlr_inputs: the DLR grid of w_max = {dlr_mesh.w_max} misses g_iw by {err:.2e} > eps = "
             f"{dlr_mesh.eps}: g_iw is not representable there. Raise w_max (and n_iw), or pass w_max=None to search; "
             f"a function without a finite spectral width (e.g. a flat band without edges) has no DLR grid at all."
         )
@@ -136,7 +137,6 @@ def _make_gf_dlr_imfreq(g_iw, w_max, eps, w_max_init, w_max_max):
         w_max, dlr_mesh = _find_w_max(g_iw, eps, w_max_init, w_max_max)
     else:
         dlr_mesh = MeshDLRImFreq(g_iw.mesh.beta, str(g_iw.mesh.statistic), w_max, eps, True)
-        _check_round_trip(g_iw, dlr_mesh)
 
     _validate_dlr_mesh(g_iw.mesh, dlr_mesh)
     return _sample_on_dlr_mesh(g_iw, dlr_mesh)
@@ -152,7 +152,6 @@ def _make_blockgf_dlr_imfreq(g_iw, w_max, eps, w_max_init, w_max_max):
         w_max, dlr_mesh = _find_w_max(g_iw, eps, w_max_init, w_max_max)
     else:
         dlr_mesh = MeshDLRImFreq(mesh.beta, str(mesh.statistic), w_max, eps, True)
-        _check_round_trip(g_iw, dlr_mesh)
 
     _validate_dlr_mesh(mesh, dlr_mesh)
 
@@ -168,8 +167,8 @@ def dlr_inputs(Delta_iw, D0_iw=None, w_max=None, eps=1e-10):
 
     Every impurity solver then sees the same hybridization: CT-HYB and CT-SEG sample Delta(tau) from this DLR, CT-INT
     builds G0 on its mesh. An input already on a DLR mesh is returned as it is; one on MeshImFreq goes through
-    make_gf_dlr_imfreq, which raises when no DLR of that w_max (or none up to its search bound, w_max=None) gives the
-    input back to eps.
+    a DLR of w_max, raising when it does not give the input back to eps (w_max=None: make_gf_dlr_imfreq's search,
+    which raises when no w_max up to its bound does).
 
     Parameters
     ----------
@@ -188,6 +187,8 @@ def dlr_inputs(Delta_iw, D0_iw=None, w_max=None, eps=1e-10):
         if isinstance(g.mesh, MeshDLRImFreq):
             return g
         if isinstance(g.mesh, MeshImFreq):
+            if w_max is not None:
+                _check_round_trip(g, MeshDLRImFreq(g.mesh.beta, str(g.mesh.statistic), w_max, eps, True))
             return make_gf_dlr_imfreq(g, w_max=w_max, eps=eps)
         raise NotImplementedError(f"dlr_inputs: unsupported mesh type {type(g.mesh)}")
 

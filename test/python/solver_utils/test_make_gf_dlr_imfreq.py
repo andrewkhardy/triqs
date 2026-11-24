@@ -148,19 +148,10 @@ class TestMakeGfDlrImfreq(unittest.TestCase):
             make_gf_dlr_imfreq(g_iw, w_max=100.0, eps=1e-10)
 
 
-    def test_explicit_w_max_below_spectrum_raises(self):
-        # a pole at 8 on a grid of w_max = 2: sampling alone would return a wrong DLR silently
-        with self.assertRaises(ValueError):
-            make_gf_dlr_imfreq(_scalar_pole_gf(e=8.0), w_max=2.0, eps=EPS)
-
-    def test_flat_band_without_edges_raises(self):
-        # Delta(iw) = -i sign(w): a Lorentzian bath of infinite width, Delta(tau) ~ -1/(pi tau), on no DLR grid
-        g_iw = Gf(mesh=MeshImFreq(BETA, 'Fermion', N_IW), target_shape=[])
-        for iw in g_iw.mesh:
-            g_iw[iw] = -1j * np.sign(iw.imag)
-        for w_max in (10.0, 50.0):
-            with self.assertRaises(ValueError):
-                make_gf_dlr_imfreq(g_iw, w_max=w_max, eps=EPS)
+    def test_explicit_w_max_samples_without_check(self):
+        # a measured result is resampled: a pole above w_max is sampled at the nodes, not rejected
+        g_dlr_iw = make_gf_dlr_imfreq(_scalar_pole_gf(e=8.0), w_max=2.0, eps=EPS)
+        self.assertEqual(g_dlr_iw.mesh.w_max, 2.0)
 
 
 class TestDlrInputs(unittest.TestCase):
@@ -189,12 +180,22 @@ class TestDlrInputs(unittest.TestCase):
             self.assertIsInstance(g.mesh, MeshDLRImFreq)
             np.testing.assert_allclose(make_gf_imfreq(make_gf_dlr(g), N_IW).data, d0.data, atol=1e-8)
 
+    def test_pole_above_w_max_raises(self):
+        D = BlockGf(name_list=['up'], block_list=[_scalar_pole_gf(e=8.0)])
+        with self.assertRaises(ValueError):
+            dlr_inputs(D, w_max=2.0, eps=EPS)
+
     def test_flat_band_without_edges_raises(self):
+        # Delta(iw) = -i sign(w): a Lorentzian bath of infinite width, Delta(tau) ~ -1/(pi tau), on no DLR grid
         g = Gf(mesh=MeshImFreq(BETA, 'Fermion', N_IW), target_shape=[1, 1])
         for iw in g.mesh:
             g[iw] = -1j * np.sign(iw.imag)
-        with self.assertRaises(ValueError):
-            dlr_inputs(BlockGf(name_list=['up'], block_list=[g]), w_max=20.0, eps=EPS)
+        D = BlockGf(name_list=['up'], block_list=[g])
+        for w_max in (10.0, 50.0):
+            with self.assertRaises(ValueError):
+                dlr_inputs(D, w_max=w_max, eps=EPS)
+        with self.assertRaises(RuntimeError):  # the search up to its bound finds none either
+            dlr_inputs(D, eps=EPS)
 
 if __name__ == '__main__':
     unittest.main()
