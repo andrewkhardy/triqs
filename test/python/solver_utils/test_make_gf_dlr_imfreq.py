@@ -148,5 +148,19 @@ class TestMakeGfDlrImfreq(unittest.TestCase):
             make_gf_dlr_imfreq(g_iw, w_max=100.0, eps=1e-10)
 
 
+    def test_explicit_w_max_below_spectrum_raises(self):
+        # a pole at 8 on a grid of w_max = 2: sampling alone would return a wrong DLR silently
+        with self.assertRaises(ValueError):
+            make_gf_dlr_imfreq(_scalar_pole_gf(e=8.0), w_max=2.0, eps=EPS)
+
+    def test_flat_band_without_edges_raises(self):
+        # Delta(iw) = -i sign(w): a Lorentzian bath of infinite width, Delta(tau) ~ -1/(pi tau), on no DLR grid
+        g_iw = Gf(mesh=MeshImFreq(BETA, 'Fermion', N_IW), target_shape=[])
+        for iw in g_iw.mesh:
+            g_iw[iw] = -1j * np.sign(iw.imag)
+        for w_max in (10.0, 50.0):
+            with self.assertRaises(ValueError):
+                make_gf_dlr_imfreq(g_iw, w_max=w_max, eps=EPS)
+
 if __name__ == '__main__':
     unittest.main()

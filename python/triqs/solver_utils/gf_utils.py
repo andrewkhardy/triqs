@@ -72,6 +72,21 @@ def _round_trip_error(g_iw, dlr_mesh):
     return np.max(np.abs(g_rec.data - g_iw.data))
 
 
+def _check_round_trip(g_iw, dlr_mesh):
+    """Raise unless the DLR built from g_iw at the nodes of dlr_mesh gives back g_iw on its whole mesh to dlr_mesh.eps."""
+    _validate_dlr_mesh(g_iw.mesh, dlr_mesh)
+    if isinstance(g_iw, BlockGf):
+        err = max(_round_trip_error(g_bl, dlr_mesh) for _, g_bl in g_iw)
+    else:
+        err = _round_trip_error(g_iw, dlr_mesh)
+    if not err < dlr_mesh.eps:
+        raise ValueError(
+            f"make_gf_dlr_imfreq: the DLR grid of w_max = {dlr_mesh.w_max} misses g_iw by {err:.2e} > eps = "
+            f"{dlr_mesh.eps}: g_iw is not representable there. Raise w_max (and n_iw), or pass w_max=None to search; "
+            f"a function without a finite spectral width (e.g. a flat band without edges) has no DLR grid at all."
+        )
+
+
 def _find_w_max(g_iw, eps, w_max_init, w_max_max):
     """Find the smallest w_max such that DLR round-trip error < eps."""
     mesh = g_iw.mesh
@@ -120,9 +135,8 @@ def _make_gf_dlr_imfreq(g_iw, w_max, eps, w_max_init, w_max_max):
     if w_max is None:
         w_max, dlr_mesh = _find_w_max(g_iw, eps, w_max_init, w_max_max)
     else:
-        beta = g_iw.mesh.beta
-        statistic = str(g_iw.mesh.statistic)
-        dlr_mesh = MeshDLRImFreq(beta, statistic, w_max, eps, True)
+        dlr_mesh = MeshDLRImFreq(g_iw.mesh.beta, str(g_iw.mesh.statistic), w_max, eps, True)
+        _check_round_trip(g_iw, dlr_mesh)
 
     _validate_dlr_mesh(g_iw.mesh, dlr_mesh)
     return _sample_on_dlr_mesh(g_iw, dlr_mesh)
@@ -137,9 +151,8 @@ def _make_blockgf_dlr_imfreq(g_iw, w_max, eps, w_max_init, w_max_max):
     if w_max is None:
         w_max, dlr_mesh = _find_w_max(g_iw, eps, w_max_init, w_max_max)
     else:
-        beta = mesh.beta
-        statistic = str(mesh.statistic)
-        dlr_mesh = MeshDLRImFreq(beta, statistic, w_max, eps, True)
+        dlr_mesh = MeshDLRImFreq(mesh.beta, str(mesh.statistic), w_max, eps, True)
+        _check_round_trip(g_iw, dlr_mesh)
 
     _validate_dlr_mesh(mesh, dlr_mesh)
 
