@@ -18,7 +18,7 @@
 import numpy as np
 
 from triqs.gfs import (
-    Gf, BlockGf, MeshImFreq, MeshDLRImFreq,
+    Gf, BlockGf, Block2Gf, MeshImFreq, MeshDLRImFreq,
     make_gf_dlr, make_gf_imfreq,
 )
 
@@ -67,7 +67,7 @@ def _round_trip_error(g_iw, dlr_mesh):
     """Compute the max error of a DLR round-trip on a single Gf."""
     g_dlr_iw = _sample_on_dlr_mesh(g_iw, dlr_mesh)
     g_dlr = make_gf_dlr(g_dlr_iw)
-    n_iw = len(g_iw.mesh) // 2
+    n_iw = g_iw.mesh.n_iw  # len // 2 is one short for a bosonic mesh (2 n_iw - 1 points)
     g_rec = make_gf_imfreq(g_dlr, n_iw)
     return np.max(np.abs(g_rec.data - g_iw.data))
 
@@ -161,3 +161,37 @@ def _make_blockgf_dlr_imfreq(g_iw, w_max, eps, w_max_init, w_max_max):
         names.append(bl)
         blocks.append(_sample_on_dlr_mesh(g_bl, dlr_mesh))
     return BlockGf(name_list=names, block_list=blocks)
+
+
+def dlr_inputs(Delta_iw, D0_iw=None, w_max=None, eps=1e-10):
+    """Delta(iw) and the bosonic D0(iw) on MeshDLRImFreq: the one form the solve_generic functions hand a solver.
+
+    Every impurity solver then sees the same hybridization: CT-HYB and CT-SEG sample Delta(tau) from this DLR, CT-INT
+    builds G0 on its mesh. An input already on a DLR mesh is returned as it is; one on MeshImFreq goes through
+    make_gf_dlr_imfreq, which raises when no DLR of that w_max (or none up to its search bound, w_max=None) gives the
+    input back to eps.
+
+    Parameters
+    ----------
+    Delta_iw : BlockGf
+        On MeshImFreq or MeshDLRImFreq.
+    D0_iw : Block2Gf, optional
+        Bosonic, on MeshImFreq or MeshDLRImFreq; each block converted on its own.
+    w_max, eps : float
+        DLR cutoff and precision for the inputs on MeshImFreq (w_max=None: the smallest that reproduces each).
+
+    Returns
+    -------
+    (BlockGf, Block2Gf or None)
+    """
+    def to_dlr(g):
+        if isinstance(g.mesh, MeshDLRImFreq):
+            return g
+        if isinstance(g.mesh, MeshImFreq):
+            return make_gf_dlr_imfreq(g, w_max=w_max, eps=eps)
+        raise NotImplementedError(f"dlr_inputs: unsupported mesh type {type(g.mesh)}")
+
+    if D0_iw is None:
+        return to_dlr(Delta_iw), None
+    D0 = {(b1, b2): to_dlr(d0) for (b1, b2), d0 in D0_iw}
+    return to_dlr(Delta_iw), Block2Gf(list(D0_iw.indices1), list(D0_iw.indices2), lambda b1, b2: D0[b1, b2])

@@ -20,10 +20,10 @@ import unittest
 import numpy as np
 
 from triqs.gfs import (
-    Gf, BlockGf, MeshImFreq, MeshImTime, MeshDLRImFreq,
+    Gf, BlockGf, Block2Gf, MeshImFreq, MeshImTime, MeshDLRImFreq,
     iOmega_n, inverse, make_gf_dlr, make_gf_imfreq,
 )
-from triqs.solver_utils import make_gf_dlr_imfreq
+from triqs.solver_utils import make_gf_dlr_imfreq, dlr_inputs
 
 
 BETA = 10.0
@@ -161,6 +161,40 @@ class TestMakeGfDlrImfreq(unittest.TestCase):
         for w_max in (10.0, 50.0):
             with self.assertRaises(ValueError):
                 make_gf_dlr_imfreq(g_iw, w_max=w_max, eps=EPS)
+
+
+class TestDlrInputs(unittest.TestCase):
+
+    def _delta(self):
+        return BlockGf(name_list=['up', 'dn'], block_list=[_scalar_pole_gf(e=1.42), _scalar_pole_gf(e=-0.7)],
+                       make_copies=True)
+
+    def test_dlr_input_is_returned_as_is(self):
+        D = make_gf_dlr_imfreq(self._delta(), w_max=10.0, eps=EPS)
+        D_out, D0_out = dlr_inputs(D)
+        self.assertIs(D_out, D)
+        self.assertIsNone(D0_out)
+
+    def test_imfreq_inputs_go_to_dlr(self):
+        D_iw = self._delta()
+        b = MeshImFreq(BETA, 'Boson', N_IW)
+        d0 = Gf(mesh=b, target_shape=[])
+        d0 << inverse(iOmega_n - 2.0) - inverse(iOmega_n + 2.0)
+        D0_iw = Block2Gf(['up', 'dn'], ['up', 'dn'], lambda b1, b2: d0, make_copies=True)
+        D_dlr, D0_dlr = dlr_inputs(D_iw, D0_iw, w_max=10.0, eps=EPS)
+        for bl, g in D_iw:
+            self.assertIsInstance(D_dlr[bl].mesh, MeshDLRImFreq)
+            np.testing.assert_allclose(_round_trip_imfreq(D_dlr[bl], N_IW).data, g.data, atol=1e-8)
+        for (b1, b2), g in D0_dlr:
+            self.assertIsInstance(g.mesh, MeshDLRImFreq)
+            np.testing.assert_allclose(make_gf_imfreq(make_gf_dlr(g), N_IW).data, d0.data, atol=1e-8)
+
+    def test_flat_band_without_edges_raises(self):
+        g = Gf(mesh=MeshImFreq(BETA, 'Fermion', N_IW), target_shape=[1, 1])
+        for iw in g.mesh:
+            g[iw] = -1j * np.sign(iw.imag)
+        with self.assertRaises(ValueError):
+            dlr_inputs(BlockGf(name_list=['up'], block_list=[g]), w_max=20.0, eps=EPS)
 
 if __name__ == '__main__':
     unittest.main()

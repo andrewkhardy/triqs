@@ -22,10 +22,11 @@ Provides:
 - SolverResults: Unified container for solver output
 - tail_fit: High-frequency tail fitting for self-energy BlockGf
 - make_gf_dlr_imfreq: Convert ImFreq Green's function to DLR ImFreq representation
+- dlr_inputs: Delta(iw) and D0(iw) on MeshDLRImFreq, the one input form of the solve_generic functions
 """
 
 from .results import SolverResults
 from .tail_fit import tail_fit
-from .gf_utils import make_gf_dlr_imfreq
+from .gf_utils import make_gf_dlr_imfreq, dlr_inputs
 
-__all__ = ['SolverResults', 'tail_fit', 'make_gf_dlr_imfreq']
+__all__ = ['SolverResults', 'tail_fit', 'make_gf_dlr_imfreq', 'dlr_inputs']
