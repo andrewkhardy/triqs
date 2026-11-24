@@ -259,8 +259,8 @@ TEST(TRIQSMCToolsAutoCycle, AutocorrelationAndCycleLength) {
   EXPECT_EQ(mc.accumulate(params), 0);
   EXPECT_EQ(mc.get_nmeasures(), 10);
 
-  // fewer than 64 samples: unresolved
-  params.ncycles = 50;
+  // fewer than 64 samples over all ranks: unresolved
+  params.ncycles = 50 / mpi::communicator{}.size();
   EXPECT_EQ(mc.measure_autocorrelation(params, [&x](std::vector<double> &v) { v = {double(x)}; }), 0);
   EXPECT_FALSE(cl.tau_resolved);
   EXPECT_EQ(cl.tau, 0);

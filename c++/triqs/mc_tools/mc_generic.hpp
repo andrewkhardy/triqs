@@ -173,7 +173,7 @@ namespace triqs::mc_tools {
       /// Exponential autocorrelation time of the observables in moves, from the last measure_autocorrelation().
       double tau = 0;
 
-      /// Did that series hold the 64 samples a log binning needs to give tau? If not, tau = 0.
+      /// Did that series hold the 64 samples (summed over the ranks) a log binning needs to give tau? If not, tau = 0.
       bool tau_resolved = false;
 
       /// Fixed time of a cycle (its measurements and after-cycle duty) in units of the time of one move.
@@ -293,7 +293,7 @@ namespace triqs::mc_tools {
      * after each and after `params.after_cycle_duty`, lets `observables` fill a vector with the current values (the same
      * number on every rank). tau is the largest exponential decay time over the components, in moves, from a log
      * binning of every rank's series, 1 + 2 tau_int = coth(1 / (2 tau)); a component without fluctuations is skipped.
-     * It goes to get_cycle_length() for accumulate_auto_cycle(). Fewer than 64 cycles give tau = 0 and
+     * It goes to get_cycle_length() for accumulate_auto_cycle(). Fewer than 64 samples summed over the ranks give tau = 0 and
      * tau_resolved = false. The series should be many tau long: the estimate is that of the longest bins.
      *
      * @param params User-provided MC simulation parameters (see run_param_t).
