@@ -165,6 +165,11 @@ namespace triqs::mc_tools {
      */
     [[nodiscard]] std::string get_timings(std::string const &prefix = "") const;
 
+    /// Time the moves of the set (move::set_timed)?
+    void set_timed(bool on) {
+      for (auto &m : moves_) m.set_timed(on);
+    }
+
     /// Get the total duration of all moves.
     [[nodiscard]] double total_duration() const {
       double total = 0.0;

@@ -83,6 +83,7 @@ namespace triqs::mc_tools {
       [[nodiscard]] virtual std::string ms_get_statistics(std::string const &) const      = 0;
       [[nodiscard]] virtual std::map<std::string, double> ms_get_acceptance_rates() const = 0;
       [[nodiscard]] virtual std::string ms_get_timings(std::string const &) const         = 0;
+      virtual void ms_set_timed(bool)                                                     = 0;
     };
 
     // MC move model implements the MC move concept by calling the appropriate methods of the type erased object.
@@ -126,6 +127,9 @@ namespace triqs::mc_tools {
         if constexpr (is_move_set) return move_.get_timings(prefix);
         return {};
       }
+      void ms_set_timed(bool on) override {
+        if constexpr (is_move_set) move_.set_timed(on);
+      }
     };
 
     public:
@@ -157,9 +161,9 @@ namespace triqs::mc_tools {
      */
     MCSignType attempt() {
       ++nprop_;
-      timer_.start();
+      if (timed_) timer_.start();
       auto result = ptr_->attempt();
-      timer_.stop();
+      if (timed_) timer_.stop();
       return result;
     }
 
@@ -169,9 +173,9 @@ namespace triqs::mc_tools {
      */
     MCSignType accept() {
       ++nacc_;
-      timer_.start();
+      if (timed_) timer_.start();
       auto result = ptr_->accept();
-      timer_.stop();
+      if (timed_) timer_.stop();
       return result;
     }
 
@@ -180,9 +184,19 @@ namespace triqs::mc_tools {
      * @details Does nothing if the original type does not implement a `%reject()` method.
      */
     void reject() {
-      timer_.start();
+      if (timed_) timer_.start();
       ptr_->reject();
-      timer_.stop();
+      if (timed_) timer_.stop();
+    }
+
+    /**
+     * @brief Time the attempt(), accept() and reject() calls, of this move and of every move of a move set?
+     * @details Four clock reads per call, a cost comparable to a cheap move: mc_generic times its moves only at
+     * verbosity 4 and above, where it reports their durations.
+     */
+    void set_timed(bool on) {
+      timed_ = on;
+      ptr_->ms_set_timed(on);
     }
 
     /**
@@ -276,6 +290,7 @@ namespace triqs::mc_tools {
     std::uint64_t nacc_{0};
     double acc_rate_{-1};
     bool is_move_set_{false};
+    bool timed_{true};
     triqs::utility::timer timer_;
   };
 

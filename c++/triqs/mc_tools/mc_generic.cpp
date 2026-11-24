@@ -53,8 +53,9 @@ namespace triqs::mc_tools {
     // set the initial sign if specified
     if (params.initial_sign != default_initial_sign) sign_ = params.initial_sign;
 
-    // reset move statistics
+    // reset move statistics; time the moves only where their durations are reported
     moves_.clear_statistics();
+    moves_.set_timed(verbosity_lvl_ >= 4);
 
     // start timer
     run_timer_ = {};
@@ -262,8 +263,9 @@ namespace triqs::mc_tools {
       info += fmt::format("[Rank {}] Cycles (measures) / second: {:.2e}\n", c.rank(), nmeasures_done_ / get_accumulation_time());
       info += fmt::format("[Rank {}] Measurement durations (total = {:.4f}):\n{}", c.rank(), measures_.total_duration(),
                           measures_.get_timings(fmt::format("[Rank {}]   ", c.rank())));
-      info += fmt::format("[Rank {}] Move durations (total = {:.4f}):\n{}", c.rank(), moves_.total_duration(),
-                          moves_.get_timings(fmt::format("[Rank {}]   ", c.rank())));
+      if (verbosity_lvl_ >= 4)
+        info += fmt::format("[Rank {}] Move durations (total = {:.4f}):\n{}", c.rank(), moves_.total_duration(),
+                            moves_.get_timings(fmt::format("[Rank {}]   ", c.rank())));
       info += fmt::format("[Rank {}] Move statistics:\n{}", c.rank(), moves_.get_statistics(fmt::format("[Rank {}]   ", c.rank())));
     }
 
