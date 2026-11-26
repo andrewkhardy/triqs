@@ -51,6 +51,8 @@ class SolverResults:
         Hartree-Fock (static) contribution to self-energy per block.
     Sigma_moments : dict, optional
         High-frequency moments of self-energy per block.
+    Pi_iw, W_iw, Chi_iw : Block2Gf or Gf, optional
+        Impurity polarization, screened interaction and density correlator (CT-SEG with D0_iw).
     density_matrix : Any, optional
         Density matrix from solver (if measured).
     Solver : Any, optional
@@ -65,6 +67,9 @@ class SolverResults:
     Sigma_dlr: BlockGf | None = None
     Sigma_HartreeFock: list[np.ndarray] | None = None
     Sigma_moments: dict | None = None
+    Pi_iw: Any | None = None
+    W_iw: Any | None = None
+    Chi_iw: Any | None = None
     density_matrix: Any | None = None
     Solver: Any | None = None
 
