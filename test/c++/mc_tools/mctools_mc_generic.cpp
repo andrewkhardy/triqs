@@ -244,7 +244,8 @@ TEST(TRIQSMCToolsAutoCycle, AutocorrelationAndCycleLength) {
   EXPECT_TRUE(cl.tau_resolved);
   EXPECT_NEAR(cl.tau, tau, 0.5 * tau);
 
-  // 100 calibration cycles (50 of L1 = round(tau) moves, 50 of 2 L1), then 1900 of the chosen length, all measured
+  // 100 calibration cycles of L1 = round(tau) moves (moves and measurements timed apart), then 1900 of the chosen
+  // length, all measured
   params.ncycles      = 2000;
   auto const id0      = mc.get_config_id();
   std::int64_t const L1 = std::llround(cl.tau);
@@ -252,7 +253,8 @@ TEST(TRIQSMCToolsAutoCycle, AutocorrelationAndCycleLength) {
   EXPECT_GE(cl.length, 1);
   EXPECT_LE(cl.length, 1000);
   EXPECT_EQ(mc.get_nmeasures(), 2000);
-  EXPECT_EQ(mc.get_config_id() - id0, 50 * L1 + 50 * 2 * L1 + 1900 * cl.length);
+  EXPECT_EQ(mc.get_config_id() - id0, 100 * L1 + 1900 * cl.length);
+  EXPECT_GE(cl.measure_moves, 0);
 
   // a later run counts afresh
   params.ncycles = 10;
