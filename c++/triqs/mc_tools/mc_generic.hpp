@@ -160,10 +160,17 @@ namespace triqs::mc_tools {
       bool continue_after_ncycles_done = true;
 
       /// Time interval (in seconds) after which the simulation checks for exceptions on other nodes.
-      double check_exception_interval = 1;
+      double check_exception_interval = 0.01;
 
-      /// Time interval (in seconds) after which the simulation checks if all other nodes have finished their cycles.
-      double check_cycles_interval = 1;
+      /**
+       * @brief Time interval (in seconds) after which the simulation checks if all other nodes have finished their cycles.
+       *
+       * @details The ranks learn that all are done through a non-blocking broadcast that advances only when a rank
+       * checks, so every level of the broadcast tree can add one interval: at 1 s that was about 5-8 s per phase on 128
+       * ranks, idle in a warmup or autocorrelation series (11-28: 8-9 s of a one-minute CT-SEG solve). A check is one
+       * MPI_Test.
+       */
+      double check_cycles_interval = 0.01;
     };
 
     /// Cycle length chosen at run time (see measure_autocorrelation() and accumulate_auto_cycle()).
