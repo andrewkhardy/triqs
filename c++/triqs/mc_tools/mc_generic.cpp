@@ -37,6 +37,7 @@
 #include <nda/macros.hpp>
 
 #include <algorithm>
+#include <chrono>
 #include <cmath>
 #include <complex>
 #include <cstdint>
@@ -93,17 +94,25 @@ namespace triqs::mc_tools {
     for (; !stop_flag; ++cycle_counter) {
       try {
         // do cycle_length MC steps / cycle
+        auto const t0 = split_timing_ ? clock::now() : clock::time_point{};
         for (std::int64_t i = 0; i < params.cycle_length; ++i) {
           if (triqs::signal_handler::received()) throw triqs::signal_handler::exception{};
           // Metropolis step
           metropolis_step();
           ++config_id_;
         }
+        auto const t1 = split_timing_ ? clock::now() : clock::time_point{};
         // skip after-cycle duties in overtime cycles: they may communicate and have to run
         // exactly ncycles times on every rank (see run_param_t::continue_after_ncycles_done)
         bool const in_overtime = params.ncycles > 0 and cycle_counter > params.ncycles;
         if (not in_overtime) after_cycle_duties(params);
         if (params.enable_measures) do_measurements();
+        if (split_timing_) {
+          split_.moves += std::chrono::duration<double>(t1 - t0).count();
+          split_.rest += std::chrono::duration<double>(clock::now() - t1).count();
+          split_.n_moves += params.cycle_length;
+          ++split_.n_cycles;
+        }
       } catch (triqs::signal_handler::exception const &) {
         // current cycle is interrupted, simulation is stopped below
         std::cerr << fmt::format("[Rank {}] Signal caught in mc_generic::run: Stopping the simulation.\n", rank);
@@ -238,17 +247,13 @@ namespace triqs::mc_tools {
       ~resume_guard() { on = false; }
     } guard{resume_counters_};
 
-    // n cycles of L moves: the status, the seconds per cycle over all ranks, and whether every rank did all of them
     auto stretch = [&](std::int64_t n, std::int64_t L) {
       auto p           = params;
       p.ncycles        = n;
       p.cycle_length   = L;
-      auto const c0    = ncycles_done_;
       int const status = accumulate(p);
       resume_counters_ = true;
-      double const t   = mpi::all_reduce(double(run_timer_), params.comm)
-         / std::max(mpi::all_reduce(double(ncycles_done_ - c0), params.comm), 1.0);
-      return std::tuple{status, t, mpi::all_reduce(int(status == 0), params.comm, MPI_MIN) == 1};
+      return std::pair{status, mpi::all_reduce(int(status == 0), params.comm, MPI_MIN) == 1};
     };
 
     double const tau         = cycle_length_.tau;
@@ -256,25 +261,31 @@ namespace triqs::mc_tools {
     std::int64_t const n_cal = std::max<std::int64_t>(2, params.ncycles / 20);
     cycle_length_.length        = L1;
     cycle_length_.measure_moves = 0;
-    if (params.ncycles < n_cal) return std::get<0>(stretch(params.ncycles, L1));
+    if (params.ncycles < n_cal) return stretch(params.ncycles, L1).first;
 
-    auto [status, t1, go] = stretch(n_cal / 2, L1);
+    // the calibration: the moves and the rest of each cycle (measurements, after-cycle duty) timed apart, summed over ranks
+    split_         = {};
+    split_timing_  = true;
+    auto [status, go] = stretch(n_cal, L1);
+    split_timing_  = false;
     if (not go) return status;
-    double t2                = 0;
-    std::tie(status, t2, go) = stretch(n_cal - n_cal / 2, 2 * L1);
-    if (not go) return status;
-
-    double const t_move = (t2 - t1) / L1;
-    if (t_move > 0) {
-      double const m = std::max(0.0, t1 / t_move - L1);
-      auto cost      = [tau, m](std::int64_t L) { return tau > 0 ? (L + m) / std::tanh(L / (2 * tau)) : L + m; };
-      std::int64_t best = 1;
-      for (std::int64_t L = 2, L_max = std::min<std::int64_t>(max_length, std::llround(10 * (tau + m)) + 1); L <= L_max; ++L)
-        if (cost(L) < cost(best)) best = L;
+    double const t_moves = mpi::all_reduce(split_.moves, params.comm), t_rest = mpi::all_reduce(split_.rest, params.comm);
+    double const n_moves = mpi::all_reduce(double(split_.n_moves), params.comm), n_cyc = mpi::all_reduce(double(split_.n_cycles), params.comm);
+    if (t_moves > 0 and n_cyc > 0) {
+      double const m = (t_rest / n_cyc) / (t_moves / n_moves);
+      std::int64_t best;
+      if (tau > 0) {
+        auto cost = [tau, m](std::int64_t L) { return (L + m) / std::tanh(L / (2 * tau)); };
+        best      = 1;
+        for (std::int64_t L = 2, L_max = std::min<std::int64_t>(max_length, std::llround(10 * (tau + m)) + 1); L <= L_max; ++L)
+          if (cost(L) < cost(best)) best = L;
+      } else { // tau unresolved: the measurements at a tenth of the time
+        best = std::clamp<std::int64_t>(std::llround(std::ceil(9 * m)), 1, max_length);
+      }
       cycle_length_.length        = best;
       cycle_length_.measure_moves = m;
     }
-    if (params.ncycles > n_cal) status = std::get<0>(stretch(params.ncycles - n_cal, cycle_length_.length));
+    if (params.ncycles > n_cal) status = stretch(params.ncycles - n_cal, cycle_length_.length).first;
     return status;
   }
 

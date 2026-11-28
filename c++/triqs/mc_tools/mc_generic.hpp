@@ -37,6 +37,7 @@
 #include <h5/h5.hpp>
 
 #include <cstdint>
+#include <chrono>
 #include <functional>
 #include <iostream>
 #include <map>
@@ -305,10 +306,12 @@ namespace triqs::mc_tools {
     /**
      * @brief Run the accumulation phase at the cycle length that minimises the time per independent measurement.
      *
-     * @details A cycle of L moves takes t_fixed + L t_move. The first twentieth of `params.ncycles` (at least 2 cycles),
-     * half at L1 = round(tau) and half at 2 L1 moves per cycle, gives both, averaged over the ranks, and m = t_fixed /
-     * t_move. The other cycles run at the L in [1, max_length] that minimises (L + m) coth(L / (2 tau)), the same on every
-     * rank (L1 if the timing does not resolve a move). tau is that of the last measure_autocorrelation(). Every cycle is
+     * @details A cycle of L moves takes t_fixed + L t_move. The first twentieth of `params.ncycles` (at least 2 cycles)
+     * runs at L1 = round(tau) with the moves and the rest of each cycle (measurements, after-cycle duty) timed apart and
+     * summed over the ranks: m = t_fixed / t_move, measured directly (a difference of two cycle lengths' times is lost in
+     * the timing noise when m << L1 and gave m = 0, hence L = 1, on half the seeds of long-tau models). The other cycles
+     * run at the L in [1, max_length] that minimises (L + m) coth(L / (2 tau)), the same on every rank; without a tau,
+     * at L = 9 m (measurements a tenth of the time). tau is that of the last measure_autocorrelation(). Every cycle is
      * measured; the measure count, accumulation time and move statistics cover all stretches. The choice is in
      * get_cycle_length().
      *
@@ -501,6 +504,13 @@ namespace triqs::mc_tools {
     cycle_length_t cycle_length_;
     // run() continues the phase timer, measure count and move statistics instead of resetting them
     bool resume_counters_{false};
+    // accumulate_auto_cycle's calibration: run() times the moves and the rest of each cycle apart
+    using clock = std::chrono::steady_clock;
+    bool split_timing_{false};
+    struct {
+      double moves = 0, rest = 0;
+      std::int64_t n_moves = 0, n_cycles = 0;
+    } split_;
   };
 
   // Explicit template instantiation declarations.
