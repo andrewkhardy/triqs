@@ -53,6 +53,7 @@ namespace triqs::mc_tools {
     EXPECTS(params.cycle_length > 0);
     EXPECTS(params.stop_callback);
     EXPECTS(params.after_cycle_duty);
+    cycle_length_.length = params.cycle_length;
 
     // set the initial sign if specified
     if (params.initial_sign != default_initial_sign) sign_ = params.initial_sign;
@@ -274,7 +275,6 @@ namespace triqs::mc_tools {
     double const tau         = cycle_length_.tau;
     std::int64_t const L1    = std::clamp<std::int64_t>(std::llround(tau), 1, max_length);
     std::int64_t const n_cal = std::clamp<std::int64_t>(params.ncycles / 20, 2, 100);
-    cycle_length_.length        = L1;
     cycle_length_.measure_moves = 0;
     if (params.ncycles < n_cal) return stretch(params.ncycles, L1).first;
 

@@ -175,7 +175,8 @@ namespace triqs::mc_tools {
 
     /// Cycle length chosen at run time (see measure_autocorrelation() and accumulate_auto_cycle()).
     struct cycle_length_t {
-      /// Moves per cycle chosen by the last accumulate_auto_cycle().
+      /// Moves per cycle of the current (or last) run: set by every run, chosen by accumulate_auto_cycle(). A measure that
+      /// keeps a pointer to it sees the cycle length in use.
       std::int64_t length = 0;
 
       /// Exponential autocorrelation time of the observables in moves, from the last measure_autocorrelation().
