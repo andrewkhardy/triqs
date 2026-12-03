@@ -422,6 +422,57 @@ namespace triqs::mc_tools {
   }
 
   // Explicit template instantiations.
+  template <DoubleOrComplex MCSignType>
+  int mc_generic<MCSignType>::warmup_auto(run_param_t const &params, std::function<double()> order) {
+    EXPECTS(params.ncycles > 0);
+    struct guards {
+      mc_generic &mc;
+      int verbosity;
+      ~guards() {
+        mc.resume_counters_ = false;
+        mc.set_verbosity(verbosity);
+      }
+    } guard{*this, verbosity_lvl_};
+    auto report = utility::report_stream(&std::cout, params.comm.rank() == 0 ? verbosity_lvl_ : 0);
+    set_verbosity(0); // the chunks print nothing: the progress below
+
+    constexpr std::int64_t chunk = 100;  // cycles between two looks at the running mean of the order
+    constexpr double rtol        = 0.03; // a change below rtol x max(|mean|, 1) counts as settled
+    constexpr int n_in_a_row     = 3;    // that many looks in a row, on every rank
+    double mean = 0, previous = 0;
+    MCSignType sign_sum = 0;
+    std::int64_t n      = 0;
+    int in_a_row        = 0;
+    auto p              = params;
+    p.after_cycle_duty  = [&, duty = params.after_cycle_duty] {
+      duty();
+      ++n;
+      mean += (order() - mean) / double(n);
+      sign_sum += sign_;
+    };
+    auto const t0     = std::chrono::steady_clock::now();
+    double next_print = 2;
+    while (n < params.ncycles) {
+      p.ncycles        = std::min(chunk, params.ncycles - n);
+      int const st     = warmup(p);
+      resume_counters_ = true;
+      p.initial_sign   = default_initial_sign; // the first chunk sets it
+      in_a_row         = std::abs(mean - previous) < rtol * std::max(std::abs(mean), 1.0) ? in_a_row + 1 : 0;
+      previous         = mean;
+      int const status = mpi::all_reduce(st, params.comm, MPI_MAX);
+      bool settled     = mpi::all_reduce(int(in_a_row >= n_in_a_row), params.comm, MPI_MIN) == 1;
+      if (double const t = std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count(); t > next_print or settled) {
+        next_print = 1.25 * t + 2;
+        report(3) << fmt::format("  mean order {:.4g}, sign {:.4g} ({} cycles){}\n", mean, std::real(sign_sum) / double(n), n,
+                                 settled ? ": settled" : "");
+      }
+      if (status != 0) return status;
+      if (settled) return 0;
+    }
+    report << fmt::format("Warning: the perturbation order has not settled after {} warmup cycles (mean {:.4g})\n", n, mean);
+    return 0;
+  }
+
   template class mc_generic<double>;
   template class mc_generic<std::complex<double>>;
 

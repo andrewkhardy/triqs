@@ -315,6 +315,21 @@ namespace triqs::mc_tools {
     int measure_autocorrelation(run_param_t const &params, std::function<void(std::vector<double> &)> observables);
 
     /**
+     * @brief Warmup until the perturbation order has settled.
+     *
+     * @details Runs warmup cycles of `params.cycle_length` moves in chunks of 100 cycles and, after every cycle and
+     * after `params.after_cycle_duty`, adds `order()` to its running mean. After each chunk the change of the running
+     * mean since the last chunk is compared with 3 % of max(|mean|, 1); three such small changes in a row on every rank
+     * end the warmup. The ranks agree between the chunks, never inside a callback. It also ends after `params.ncycles`
+     * cycles (with a warning: the order has not settled) or when `params.stop_callback` returns true on any rank.
+     *
+     * @param params User-provided MC simulation parameters (see run_param_t); `ncycles` is the most cycles.
+     * @param order The perturbation order of the current configuration.
+     * @return As warmup(), the same on every rank.
+     */
+    int warmup_auto(run_param_t const &params, std::function<double()> order);
+
+    /**
      * @brief Run the accumulation phase at the cycle length that minimises the time per independent measurement.
      *
      * @details A cycle of L moves takes t_fixed + L t_move. The first twentieth of `params.ncycles` (2 to 100 cycles: a run
