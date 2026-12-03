@@ -268,6 +268,36 @@ TEST(TRIQSMCToolsAutoCycle, AutocorrelationAndCycleLength) {
   EXPECT_EQ(cl.tau, 0);
 }
 
+// the series ends once it is 200 of its own tau long (a power of two >= 1024), far before ncycles, with the same tau; the
+// calibration stretch is 100 cycles at most, for a run whose ncycles only a time limit would end
+TEST(TRIQSMCToolsAutoCycle, SeriesLengthAndCalibrationCap) {
+  double const q = 0.05, tau = -1 / std::log(1 - q); // 19.5 moves
+  int x          = 1;
+  triqs::mc_tools::mc_generic<double> mc{"mt19937_64", 0x12af5988ull, 0};
+  mc.add_move(move_redraw{x, mc.get_rng(), q}, "redraw");
+  auto params                        = mc.get_run_params();
+  params.continue_after_ncycles_done = false;
+
+  params.ncycles  = 2'000'000;
+  auto const id0  = mc.get_config_id();
+  EXPECT_EQ(mc.measure_autocorrelation(params, [&x](std::vector<double> &v) { v = {double(x)}; }), 0);
+  auto const n    = mc.get_config_id() - id0;
+  auto const &cl  = mc.get_cycle_length();
+  EXPECT_TRUE(cl.tau_resolved);
+  EXPECT_NEAR(cl.tau, tau, 0.5 * tau);
+  EXPECT_EQ(n & (n - 1), 0);         // a power of two
+  EXPECT_GE(double(n), 100 * tau);   // long enough (its own tau estimate is within a factor 2)
+  EXPECT_LE(n, 65536);               // far below ncycles: 200 tau ~ 3900, the next powers of two
+
+  // ncycles / 20 = 500 above the cap: 100 calibration cycles, then the chosen length
+  params.ncycles        = 10000;
+  auto const id1        = mc.get_config_id();
+  std::int64_t const L1 = std::llround(cl.tau);
+  EXPECT_EQ(mc.accumulate_auto_cycle(params, 1000), 0);
+  EXPECT_EQ(mc.get_nmeasures(), 10000);
+  EXPECT_EQ(mc.get_config_id() - id1, 100 * L1 + 9900 * cl.length);
+}
+
 TEST_F(TRIQSMCTools, MCGenericPropagateException) {
   if (comm.size() != 1) {
     auto params                     = mc.get_run_params();

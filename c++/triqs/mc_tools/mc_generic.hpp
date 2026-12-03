@@ -303,6 +303,9 @@ namespace triqs::mc_tools {
      * binning of every rank's series, 1 + 2 tau_int = coth(1 / (2 tau)); a component without fluctuations is skipped.
      * It goes to get_cycle_length() for accumulate_auto_cycle(). Fewer than 64 samples summed over the ranks give tau = 0 and
      * tau_resolved = false. The series should be many tau long: the estimate is that of the longest bins.
+     * Each rank ends its series at the first power of two n >= 1024 with n >= 200 x its own tau (the same estimate on its
+     * series alone), `params.ncycles` at most: a fixed series long enough for the slowest models costs hours where a move
+     * is slow (CT-INT at order ~1000).
      *
      * @param params User-provided MC simulation parameters (see run_param_t).
      * @param observables Fills its argument with the observables of the current configuration.
@@ -313,7 +316,8 @@ namespace triqs::mc_tools {
     /**
      * @brief Run the accumulation phase at the cycle length that minimises the time per independent measurement.
      *
-     * @details A cycle of L moves takes t_fixed + L t_move. The first twentieth of `params.ncycles` (at least 2 cycles)
+     * @details A cycle of L moves takes t_fixed + L t_move. The first twentieth of `params.ncycles` (2 to 100 cycles: a run
+     * stopped by time sets `params.ncycles` far above what it does)
      * runs at L1 = round(tau) with the moves and the rest of each cycle (measurements, after-cycle duty) timed apart and
      * summed over the ranks: m = t_fixed / t_move, measured directly (a difference of two cycle lengths' times is lost in
      * the timing noise when m << L1 and gave m = 0, hence L = 1, on half the seeds of long-tau models). The other cycles

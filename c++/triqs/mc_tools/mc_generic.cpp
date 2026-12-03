@@ -217,6 +217,7 @@ namespace triqs::mc_tools {
   int mc_generic<MCSignType>::measure_autocorrelation(run_param_t const &params, std::function<void(std::vector<double> &)> observables) {
     std::vector<double> x;
     std::vector<stat::log_binning<double>> series;
+    bool long_enough   = false;
     auto p             = params;
     p.cycle_length     = 1;
     p.after_cycle_duty = [&, duty = params.after_cycle_duty] {
@@ -224,8 +225,21 @@ namespace triqs::mc_tools {
       observables(x);
       if (series.empty()) series.assign(x.size(), stat::log_binning<double>{0.0, -1});
       for (std::size_t i = 0; i < x.size(); ++i) series[i] << x[i];
+      // this rank's series ends at the first power of two n >= 1024 with n >= 200 x its own tau
+      long const n = series.empty() ? 0 : series[0].count();
+      if (n >= 1024 and (n & (n - 1)) == 0) {
+        double t_int = 0;
+        for (auto const &s : series) {
+          auto [mean, errs, taus, effs] = s.mean_errors_and_taus(64);
+          if (not taus.empty() and std::isfinite(taus.back())) t_int = std::max(t_int, taus.back());
+        }
+        double const t = t_int > 0 ? 0.5 / std::atanh(1 / (1 + 2 * t_int)) : 0.0;
+        long_enough    = t > 0 and double(n) >= 200 * t;
+      }
     };
-    int const status = warmup(p);
+    p.stop_callback  = [&, stop = params.stop_callback] { return long_enough or stop(); };
+    int status       = warmup(p);
+    if (long_enough and status == 1) status = 0;   // ended by its length, not by the caller's stop_callback
 
     double tau_int = 0;
     bool resolved  = !series.empty();
@@ -240,7 +254,8 @@ namespace triqs::mc_tools {
     return status;
   }
 
-  template <DoubleOrComplex MCSignType> int mc_generic<MCSignType>::accumulate_auto_cycle(run_param_t const &params, std::int64_t max_length) {
+  template <DoubleOrComplex MCSignType>
+  int mc_generic<MCSignType>::accumulate_auto_cycle(run_param_t const &params, std::int64_t max_length) {
     EXPECTS(params.ncycles >= 0 and max_length > 0);
     struct resume_guard {
       bool &on;
@@ -258,7 +273,7 @@ namespace triqs::mc_tools {
 
     double const tau         = cycle_length_.tau;
     std::int64_t const L1    = std::clamp<std::int64_t>(std::llround(tau), 1, max_length);
-    std::int64_t const n_cal = std::max<std::int64_t>(2, params.ncycles / 20);
+    std::int64_t const n_cal = std::clamp<std::int64_t>(params.ncycles / 20, 2, 100);
     cycle_length_.length        = L1;
     cycle_length_.measure_moves = 0;
     if (params.ncycles < n_cal) return stretch(params.ncycles, L1).first;
