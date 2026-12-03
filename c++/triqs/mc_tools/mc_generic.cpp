@@ -434,42 +434,51 @@ namespace triqs::mc_tools {
       }
     } guard{*this, verbosity_lvl_};
     auto report = utility::report_stream(&std::cout, params.comm.rank() == 0 ? verbosity_lvl_ : 0);
-    set_verbosity(0); // the chunks print nothing: the progress below
+    set_verbosity(0); // the stages print nothing: the lines below
 
-    constexpr std::int64_t chunk = 100;  // cycles between two looks at the running mean of the order
-    constexpr double rtol        = 0.03; // a change below rtol x max(|mean|, 1) counts as settled
-    constexpr int n_in_a_row     = 3;    // that many looks in a row, on every rank
-    double mean = 0, previous = 0;
+    // the order after every cycle; mean and squared standard error of series[a, b), autocorrelation included (log binning;
+    // a window too short for an error gets 0, and a drift then fails the test)
+    std::vector<double> series;
     MCSignType sign_sum = 0;
-    std::int64_t n      = 0;
-    int in_a_row        = 0;
     auto p              = params;
     p.after_cycle_duty  = [&, duty = params.after_cycle_duty] {
       duty();
-      ++n;
-      mean += (order() - mean) / double(n);
+      series.push_back(order());
       sign_sum += sign_;
     };
-    auto const t0     = std::chrono::steady_clock::now();
-    double next_print = 2;
+    auto window = [&](std::size_t a, std::size_t b) {
+      stat::log_binning<double> lb{0.0, -1};
+      for (auto i = a; i < b; ++i) lb << series[i];
+      auto [mean, errs, taus, effs] = lb.mean_errors_and_taus(16);
+      double const err              = errs.empty() ? 0.0 : errs.back();
+      return std::pair{mean, err * err};
+    };
+
+    // doubling stages of 100, 200, 400, ... cycles; after the stage ending at n cycles, the drift of the order between the
+    // quarters [n/2, 3n/4) and [3n/4, n), averaged over the ranks (independent chains), against its standard error
+    constexpr std::int64_t first_stage = 100;
+    int passed_in_a_row                = 0;
+    std::int64_t n                     = 0;
     while (n < params.ncycles) {
-      p.ncycles        = std::min(chunk, params.ncycles - n);
+      p.ncycles        = std::min(std::max(n, first_stage), params.ncycles - n);
       int const st     = warmup(p);
       resume_counters_ = true;
-      p.initial_sign   = default_initial_sign; // the first chunk sets it
-      in_a_row         = std::abs(mean - previous) < rtol * std::max(std::abs(mean), 1.0) ? in_a_row + 1 : 0;
-      previous         = mean;
-      int const status = mpi::all_reduce(st, params.comm, MPI_MAX);
-      bool settled     = mpi::all_reduce(int(in_a_row >= n_in_a_row), params.comm, MPI_MIN) == 1;
-      if (double const t = std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count(); t > next_print or settled) {
-        next_print = 1.25 * t + 2;
-        report(3) << fmt::format("  mean order {:.4g}, sign {:.4g} ({} cycles){}\n", mean, std::real(sign_sum) / double(n), n,
-                                 settled ? ": settled" : "");
-      }
-      if (status != 0) return status;
-      if (settled) return 0;
+      p.initial_sign   = default_initial_sign; // the first stage sets it
+      n                = std::int64_t(series.size());
+      if (int const status = mpi::all_reduce(st, params.comm, MPI_MAX); status != 0) return status;
+
+      auto const [mA, vA] = window(n / 2, 3 * n / 4);
+      auto const [mB, vB] = window(3 * n / 4, n);
+      double const ranks  = params.comm.size();
+      double const drift  = mpi::all_reduce(mB - mA, params.comm) / ranks;
+      double const sigma  = std::sqrt(mpi::all_reduce(vA + vB, params.comm)) / ranks;
+      double const mean   = mpi::all_reduce(mB, params.comm) / ranks;
+      passed_in_a_row     = std::abs(drift) <= 2 * sigma ? passed_in_a_row + 1 : 0;
+      report(3) << fmt::format("  {} cycles: mean order {:.4g}, drift {:.3g} +- {:.2g}, sign {:.4g}{}\n", n, mean, drift, sigma,
+                               std::real(sign_sum) / double(n), passed_in_a_row >= 2 ? ": settled" : "");
+      if (passed_in_a_row >= 2) return 0;
     }
-    report << fmt::format("Warning: the perturbation order has not settled after {} warmup cycles (mean {:.4g})\n", n, mean);
+    report << fmt::format("Warning: the perturbation order has not settled after {} warmup cycles\n", n);
     return 0;
   }
 

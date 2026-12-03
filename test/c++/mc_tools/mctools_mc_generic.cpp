@@ -298,6 +298,47 @@ TEST(TRIQSMCToolsAutoCycle, SeriesLengthAndCalibrationCap) {
   EXPECT_EQ(mc.get_config_id() - id1, 100 * L1 + 9900 * cl.length);
 }
 
+// x relaxes from 1000 to 0 in about 1 / a = 100 moves, with uniform noise (an equilibrium spread of about 2)
+struct move_relax {
+  std::reference_wrapper<double> x;
+  std::reference_wrapper<triqs::mc_tools::random_generator> rng;
+  double a;
+  double new_x = 0;
+  double attempt() {
+    new_x = (1 - a) * x.get() + rng.get()() - 0.5;
+    return 1.0;
+  }
+  double accept() {
+    x.get() = new_x;
+    return 1.0;
+  }
+};
+
+TEST(TRIQSMCToolsAutoWarmup, SettlesAfterTheTransient) {
+  double x = 1000;
+  triqs::mc_tools::mc_generic<double> mc{"mt19937_64", 0x3c6ef372ull, 0};
+  mc.add_move(move_relax{x, mc.get_rng(), 0.01}, "relax");
+  auto params         = mc.get_run_params();
+  params.ncycles                     = 100000;
+  params.cycle_length                = 1;
+  params.continue_after_ncycles_done = false; // exact cycle counts
+
+  // the transient at cycle n / 2 is 1000 exp(-0.01 n / 2): above the noise for n < ~1200, where the rule must not stop;
+  // well below it from n ~ 2000 on, so the doubling stages end at 6400 cycles at the latest
+  EXPECT_EQ(mc.warmup_auto(params, [&x] { return x; }), 0);
+  auto const n = mc.get_current_cycle_number();
+  EXPECT_GE(n, 1600);
+  EXPECT_LE(n, 6400);
+  EXPECT_LT(std::abs(x), 10);
+
+  // an order that never fluctuates has settled at once (two stages)
+  triqs::mc_tools::mc_generic<double> mc0{"mt19937_64", 0x3c6ef372ull, 0};
+  double y = 0;
+  mc0.add_move(move_relax{y, mc0.get_rng(), 0.01}, "relax");
+  EXPECT_EQ(mc0.warmup_auto(params, [] { return 3.0; }), 0);
+  EXPECT_EQ(mc0.get_current_cycle_number(), 200);
+}
+
 TEST_F(TRIQSMCTools, MCGenericPropagateException) {
   if (comm.size() != 1) {
     auto params                     = mc.get_run_params();
