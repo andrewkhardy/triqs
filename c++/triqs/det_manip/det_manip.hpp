@@ -125,7 +125,8 @@ namespace triqs::det_manip {
   template <typename x_type, typename y_type, typename value_type> struct work_data_type_refill {
     std::vector<x_type> x_values;
     std::vector<y_type> y_values;
-    nda::matrix<value_type> M;
+    nda::matrix<value_type> M; // after try_refill: the LU factors of the new matrix
+    nda::vector<int> ipiv;     // and their pivots
 
     // Reserve memory and resize the data storages for a matrix of size N.
     void reserve(long N) {
@@ -463,8 +464,9 @@ namespace triqs::det_manip {
         for (long j = 0; j < N; ++j) mat_inv(i, j) = f(x_values[i], y_values[j]);
       }
       range RN(N);
-      det             = nda::linalg::det(mat_inv(RN, RN));
-      mat_inv(RN, RN) = nda::linalg::inv(mat_inv(RN, RN));
+      nda::vector<int> ipiv;
+      det = lu_in_place(mat_inv(RN, RN), ipiv);
+      inv_from_lu(mat_inv(RN, RN), ipiv);
     }
 
     // Special member functions. All of them should be defaulted.
@@ -2083,7 +2085,7 @@ namespace triqs::det_manip {
       for (long i = 0; i < s; ++i)
         for (long j = 0; j < s; ++j) w_refill.M(i, j) = f(w_refill.x_values[i], w_refill.y_values[j]);
       range R(s);
-      newdet  = nda::linalg::det(w_refill.M(R, R));
+      newdet  = lu_in_place(w_refill.M(R, R), w_refill.ipiv);
       newsign = 1;
 
       return newdet / (sign * det);
@@ -2113,7 +2115,8 @@ namespace triqs::det_manip {
       std::iota(col_num.begin(), col_num.end(), 0);
 
       range RN(N);
-      mat_inv(RN, RN) = nda::linalg::inv(w_refill.M(RN, RN));
+      inv_from_lu(w_refill.M(RN, RN), w_refill.ipiv);
+      mat_inv(RN, RN) = w_refill.M(RN, RN);
     }
 
     //------------------------------------------------------------------------------------------
@@ -2131,48 +2134,61 @@ namespace triqs::det_manip {
       matrix_type res(N, N);
       for (int i = 0; i < N; i++)
         for (int j = 0; j < N; j++) res(i, j) = f(x_values[i], y_values[j]);
-      det = nda::linalg::det(res);
-
+      nda::vector<int> ipiv;
+      det = lu_in_place(res, ipiv);
       if (is_singular()) TRIQS_RUNTIME_ERROR << "ERROR in det_manip regenerate: Determinant is singular";
-      res = nda::linalg::inv(res);
+      inv_from_lu(res, ipiv);
 
-      if (do_check) { // check that mat_inv is close to res
-        const bool relative = true;
-        double r            = max_element(abs(res - mat_inv(RN, RN)));
-        double r2           = max_element(abs(res + mat_inv(RN, RN)));
-        bool err            = !(r < (relative ? prec_error * r2 : prec_error));
-        bool war            = !(r < (relative ? prec_warning * r2 : prec_warning));
-        if (err || war) {
-          std::cerr << "matrix  = " << matrix() << std::endl;
-          std::cerr << "inverse_matrix = " << inverse_matrix() << std::endl;
-        }
-        if (war)
-          std::cerr << "Warning : det_manip deviation above warning threshold "
-                    << "check "
-                    << "N = " << N << "  "
-                    << "\n   max(abs(M^-1 - M^-1_true)) = " << r
-                    << "\n   precision*max(abs(M^-1 + M^-1_true)) = " << (relative ? prec_warning * r2 : prec_warning) << " " << std::endl;
-        if (err) TRIQS_RUNTIME_ERROR << "Error : det_manip deviation above critical threshold !! ";
+      if (do_check) { // max |res - M^-1| against max |res + M^-1|, in one pass: a NaN or inf fails the check
+        double r = 0, r2 = 0;
+        for (long i = 0; i < N; ++i)
+          for (long j = 0; j < N; ++j) {
+            double const d = std::abs(res(i, j) - mat_inv(i, j));
+            r              = std::isfinite(d) ? std::max(r, d) : INFINITY;
+            r2             = std::max(r2, double(std::abs(res(i, j) + mat_inv(i, j))));
+          }
+        if (not(r < prec_error * r2)) TRIQS_RUNTIME_ERROR << "det_manip: deviation above critical threshold, N = " << N << ", max |M^-1 - M^-1_true| = " << r;
+        if (not(r < prec_warning * r2))
+          std::cerr << "Warning : det_manip deviation above warning threshold, N = " << N << ", max |M^-1 - M^-1_true| = " << r << "\n";
       }
 
       // since we have the proper inverse, replace the matrix and the det
       mat_inv(RN, RN) = res;
       n_opts          = 0;
 
-      // find the sign (there must be a better way...)
-      double s = 1.0;
-      nda::matrix<double> m(N, N);
-      m() = 0.0;
-      for (int i = 0; i < N; i++) m(i, row_num[i]) = 1;
-      s *= nda::linalg::det(m);
-      m() = 0.0;
-      for (int i = 0; i < N; i++) m(i, col_num[i]) = 1;
-      s *= nda::linalg::det(m);
-      sign = (s > 0 ? 1 : -1);
+      sign = parity(row_num) * parity(col_num);
     }
 
+    protected:
     // Regenerate and check the consistency of the stored inverse matrix, determinant and sign.
     void check_mat_inv() { _regenerate_with_check(true, precision_warning, precision_error); }
+
+    // One LU factorization gives the determinant and the inverse: lu_in_place factorizes the square matrix m in place
+    // (getrf) and returns its determinant, inv_from_lu turns the factors into m^-1 (getri).
+    static value_type lu_in_place(auto &&m, nda::vector<int> &ipiv) {
+      if (int info = nda::lapack::getrf(m, ipiv); info < 0) TRIQS_RUNTIME_ERROR << "det_manip: getrf failed, info = " << info;
+      value_type d = 1;
+      for (long i = 0; i < m.extent(0); ++i) d *= (ipiv(i) == i + 1) ? m(i, i) : -m(i, i);
+      return d;
+    }
+    static void inv_from_lu(auto &&m, nda::vector<int> const &ipiv) {
+      if (int info = nda::lapack::getri(m, ipiv); info != 0) TRIQS_RUNTIME_ERROR << "det_manip: getri failed, info = " << info;
+    }
+
+    // The parity of a permutation of 0, ..., n - 1, from its cycles in O(n)
+    static int parity(std::vector<long> const &perm) {
+      std::vector<char> seen(perm.size(), 0);
+      int par = 1;
+      for (size_t k = 0; k < perm.size(); ++k) {
+        if (seen[k]) continue;
+        long len = 0;
+        for (long l = long(k); not seen[l]; l = perm[l], ++len) seen[l] = 1;
+        if (len % 2 == 0) par = -par;
+      }
+      return par;
+    }
+
+    private:
 
     // Check whether the determinant is considered singular: (singular_threshold < 0 ? not
     // std::isnormal(std::abs(det)) : (std::abs(det) < singular_threshold)). See set_singular_threshold().
