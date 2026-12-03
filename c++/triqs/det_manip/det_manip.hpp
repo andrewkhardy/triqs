@@ -35,6 +35,7 @@
 #include <cmath>
 #include <cstdint>
 #include <iterator>
+#include <limits>
 #include <numeric>
 #include <vector>
 
@@ -205,6 +206,9 @@ namespace triqs::det_manip {
     double singular_threshold = -1;    // the test to see if the matrix is singular is abs(det) > singular_threshold. If <0, it is !isnormal(abs(det))
     double precision_warning  = 1.e-8; // bound for warning message in check for singular matrix
     double precision_error    = 1.e-5; // bound for throwing error in check for singular matrix
+    bool auto_regenerate         = false; // after each operation, regenerate if a row of G M^-1 - 1 shows round-off
+    uint64_t n_auto_regenerate   = 0;     // regenerations done by it
+    uint64_t i_probe             = 0;     // the row it checks next (in turn)
 
     /**
      * @brief Write a triqs::det_manip::det_manip object to HDF5.
@@ -279,6 +283,9 @@ namespace triqs::det_manip {
       SW(singular_threshold);
       SW(precision_warning);
       SW(precision_error);
+      SW(auto_regenerate);
+      SW(n_auto_regenerate);
+      SW(i_probe);
       SW(w1);
       SW(wk);
       SW(newdet);
@@ -394,6 +401,24 @@ namespace triqs::det_manip {
      * @param threshold Threshold value.
      */
     void set_precision_error(double threshold) { precision_error = threshold; }
+
+    /**
+     * @brief Regenerate after an operation whose round-off threatens the precision check (default: off).
+     *
+     * @details After each completed operation, one row q of the residual \f$ G M^{-1} - 1 \f$ is computed (rows in
+     * turn; N calls of the matrix builder and O(N^2) operations). Its sum bounds the relative error of \f$ M^{-1} \f$.
+     * The matrix is regenerated when that sum exceeds 1% of the warning precision and is more than 100 times the
+     * rounding of the product itself (\f$ N \epsilon \sum |G_{ql}| |M^{-1}_{lk}| \f$), i.e. when a fresh inverse
+     * would be better. Fast updates through nearly singular matrices (e.g. an insulating hybridization function)
+     * otherwise leave errors that the periodic check finds only later.
+     */
+    void set_auto_regenerate(bool b) { auto_regenerate = b; }
+
+    /// Is the regeneration after round-off on? See set_auto_regenerate().
+    [[nodiscard]] bool get_auto_regenerate() const { return auto_regenerate; }
+
+    /// The number of regenerations done by set_auto_regenerate().
+    [[nodiscard]] uint64_t get_n_auto_regenerate() const { return n_auto_regenerate; }
 
     /**
      * @brief Construct a det_manip object with a callable `FunctionType` and an initial capacity for the data storages.
@@ -2172,6 +2197,27 @@ namespace triqs::det_manip {
      */
     void regenerate() { _regenerate_with_check(false, 0, 0); }
 
+    private:
+    // One row q of G M^-1 - 1 (see set_auto_regenerate): above 1% of precision_warning and 100 times its own rounding?
+    bool residual_too_large() {
+      long const q = i_probe++ % N;
+      nda::vector<value_type> g(N);
+      for (long l = 0; l < N; ++l) g(l) = f(x_values[q], y_values[l]);
+      double r = 0, rounding = 0;
+      for (long k = 0; k < N; ++k) {
+        value_type s = (k == q ? -1 : 0);
+        double a     = 0;
+        for (long l = 0; l < N; ++l) {
+          s += g(l) * mat_inv(l, k);
+          a += std::abs(g(l)) * std::abs(mat_inv(l, k));
+        }
+        r += std::abs(s);
+        rounding += a;
+      }
+      rounding *= N * std::numeric_limits<double>::epsilon();
+      return r > 0.01 * precision_warning and r > 100 * rounding;
+    }
+
     public:
     /**
      * @brief Complete the last try-operation.
@@ -2202,6 +2248,10 @@ namespace triqs::det_manip {
 
       det  = newdet;
       sign = newsign;
+      if (auto_regenerate and N > 0 and last_try != Refill and residual_too_large()) {
+        regenerate();
+        ++n_auto_regenerate;
+      }
       ++n_opts;
       if (n_opts > n_opts_max_before_check) check_mat_inv();
       last_try = NoTry;
