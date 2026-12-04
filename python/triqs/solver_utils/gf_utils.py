@@ -18,9 +18,10 @@
 import numpy as np
 
 from triqs.gfs import (
-    Gf, BlockGf, Block2Gf, MeshImFreq, MeshDLRImFreq, MeshDLR,
-    make_gf_dlr, make_gf_imfreq, make_gf_imtime,
+    Gf, BlockGf, Block2Gf, MeshImFreq, MeshImTime, MeshDLRImFreq, MeshDLRImTime, MeshDLR,
+    make_gf_dlr, make_gf_imfreq, make_gf_imtime, fit_gf_dlr,
 )
+from triqs.gfs import make_gf_dlr_imfreq as _dlr_imfreq
 
 
 def make_gf_dlr_imfreq(g_iw, w_max=None, eps=1e-10, w_max_init=1.0, w_max_max=200.0):
@@ -162,30 +163,55 @@ def _make_blockgf_dlr_imfreq(g_iw, w_max, eps, w_max_init, w_max_max):
     return BlockGf(name_list=names, block_list=blocks)
 
 
+def _from_tau(g, w_max, eps, w_max_init=1.0, w_max_max=200.0):
+    """A Gf or BlockGf on MeshImTime on MeshDLRImFreq: its DLR fit, raising unless it gives the tau values back to eps
+    (w_max None: the smallest of make_gf_dlr_imfreq's search sequence that does, one for every block)."""
+    blocks = [b for _, b in g] if isinstance(g, BlockGf) else [g]
+    w, err = w_max or w_max_init, float('inf')
+    while w <= (w_max or w_max_max):
+        fits = [fit_gf_dlr(b, w, eps) for b in blocks]
+        err = max(np.max(np.abs(make_gf_imtime(f, len(b.mesh)).data - b.data)) for f, b in zip(fits, blocks))
+        if err < eps:
+            fits = [_dlr_imfreq(f) for f in fits]
+            return BlockGf(name_list=list(g.indices), block_list=fits) if isinstance(g, BlockGf) else fits[0]
+        w *= 1.5
+    raise ValueError(f"dlr_inputs: no DLR of w_max <= {w_max or w_max_max} gives g(tau) back to eps = {eps} "
+                     f"(last error {err:.2e})")
+
+
 def dlr_inputs(Delta_iw, D0_iw=None, w_max=None, eps=1e-10):
     """Delta(iw) and the bosonic D0(iw) on MeshDLRImFreq: the one form the solve_generic functions hand a solver.
 
     Every impurity solver then sees the same hybridization: CT-HYB and CT-SEG sample Delta(tau) from this DLR, CT-INT
-    builds G0 on its mesh. An input already on a DLR mesh is returned as it is; one on MeshImFreq goes through
-    a DLR of w_max, raising when it does not give the input back to eps (w_max=None: make_gf_dlr_imfreq's search,
-    which raises when no w_max up to its bound does).
+    builds G0 on its mesh. An input on MeshDLRImFreq is returned as it is, one on MeshDLR or MeshDLRImTime evaluated
+    at its nodes; one on MeshImFreq or MeshImTime goes through a DLR of w_max, raising when it does not give the input
+    back to eps (w_max=None: the smallest w_max that does, raising when none up to the search's bound does).
 
     Parameters
     ----------
     Delta_iw : BlockGf
-        On MeshImFreq or MeshDLRImFreq.
+        On MeshImFreq, MeshImTime or a DLR mesh.
     D0_iw : Block2Gf, optional
-        Bosonic, on MeshImFreq or MeshDLRImFreq; each block converted on its own.
+        Bosonic, on the same kinds of mesh; each block converted on its own.
     w_max, eps : float
-        DLR cutoff and precision for the inputs on MeshImFreq (w_max=None: the smallest that reproduces each).
+        DLR cutoff and precision for the inputs on MeshImFreq or MeshImTime (w_max=None: the smallest that reproduces
+        each).
 
     Returns
     -------
     (BlockGf, Block2Gf or None)
     """
     def to_dlr(g):
+        if isinstance(g, BlockGf) and isinstance(g.mesh, (MeshDLRImTime, MeshDLR)):
+            return BlockGf(name_list=list(g.indices), block_list=[to_dlr(b) for _, b in g])
         if isinstance(g.mesh, MeshDLRImFreq):
             return g
+        if isinstance(g.mesh, MeshDLRImTime):
+            return _dlr_imfreq(make_gf_dlr(g))
+        if isinstance(g.mesh, MeshDLR):
+            return _dlr_imfreq(g)
+        if isinstance(g.mesh, MeshImTime):
+            return _from_tau(g, w_max, eps)
         if isinstance(g.mesh, MeshImFreq):
             if w_max is not None:
                 _check_round_trip(g, MeshDLRImFreq(g.mesh.beta, str(g.mesh.statistic), w_max, eps, True))
