@@ -15,8 +15,8 @@
 
 """
 The charge channel of an impurity with a retarded density-density interaction, shared by the solve_generic
-functions: the interaction U'(i nu) between the orbital charges N_a = n_a,up + n_a,dn, and the polarization
-Pi = chi [U' chi - 1]^-1 of their measured correlator chi, at the nodes of D0's DLR mesh.
+functions: the interaction U'(i nu) between the orbital charges N_a = n_a,up + n_a,dn, their connected correlator
+chi, and the polarization Pi = chi [U' chi - 1]^-1, at the nodes of D0's DLR mesh.
 """
 
 import numpy as np
@@ -51,11 +51,10 @@ def static_density_interaction(h_int, gf_struct):
 def density_interaction(h_int, D0_iw, gf_struct):
     r"""
     The interaction between the orbital charges, :math:`U'_{ab}(i\nu) = U'_{ab} + D0^{\uparrow\downarrow}_{ab}(i\nu)`:
-    the coefficient of :math:`n_{a\uparrow} n_{b\downarrow}` in h_int plus the opposite-spin block of D0, on D0's mesh
-    (W = U' - U' chi U' for the charge correlator chi).
+    the coefficient of :math:`n_{a\uparrow} n_{b\downarrow}` in h_int plus the opposite-spin block of D0, on D0's mesh.
     """
     orb = orbitals(gf_struct)
-    (up0, _), (_, dn0) = orb[0], orb[0]
+    up0, dn0 = orb[0]
     U = Gf(mesh=D0_iw[up0[0], dn0[0]].mesh, target_shape=(len(orb), len(orb)))
     U.data[:] = static_density_interaction(h_int, gf_struct)
     for a, (up, _) in enumerate(orb):
@@ -64,15 +63,26 @@ def density_interaction(h_int, D0_iw, gf_struct):
     return U
 
 
+def charge_susceptibility(nn, N):
+    r"""The connected charge correlator :math:`\chi_{ab}(i\nu) = \langle N_a N_b\rangle(i\nu) - \beta \langle N_a\rangle
+    \langle N_b\rangle \delta_{\nu 0}`, real and symmetrized, from the measured nn (Gf of target (n_orb, n_orb) on a
+    bosonic mesh) and the charges N (``charges``)."""
+    chi = nn.copy()
+    c = nn.data.real.copy()
+    for k, w in enumerate(nn.mesh):
+        if w.index == 0:
+            c[k] -= nn.mesh.beta * np.outer(N, N)
+    chi.data[:] = 0.5 * (c + c.transpose(0, 2, 1))
+    return chi
+
+
 def polarization(chi, U):
     r"""
     :math:`\Pi(i\nu) = \chi(i\nu)\,[U'(i\nu)\chi(i\nu) - 1]^{-1}` at each node, the irreducible polarization of the
-    connected charge correlator chi screened by U' (``density_interaction``), both Gf of target (n_orb, n_orb) on one
-    mesh. Raises where U' chi - 1 is singular: the Dyson equation of Pi has a pole there.
+    connected charge correlator chi (``charge_susceptibility``) screened by U' (``density_interaction``), both of target
+    (n_orb, n_orb) on one mesh. Raises where U' chi - 1 is singular: the Dyson equation of Pi has a pole there.
     """
+    X = U.data @ chi.data - np.eye(chi.target_shape[0])
     Pi = chi.copy()
-    one = np.eye(chi.target_shape[0])
-    for k in range(len(chi.data)):
-        X = U.data[k] @ chi.data[k] - one
-        Pi.data[k] = np.linalg.solve(X.T, chi.data[k].T).T.real
+    Pi.data[:] = np.linalg.solve(X.transpose(0, 2, 1), chi.data.transpose(0, 2, 1)).transpose(0, 2, 1).real
     return Pi

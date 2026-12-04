@@ -205,28 +205,23 @@ def fit_gf_dlr_moments(g_tau, mesh, moments=None):
     moments through the noisy ends of g(tau), and a self-energy F G^-1 or G0^-1 - G^-1 at the high nodes inherits
     that error times w. Returns the BlockGf of DLR coefficients (MeshDLR)."""
     dlr = MeshDLR(mesh)
+    r = len(dlr)
     n_tau = len(next(iter(g_tau))[1].mesh)
-    unit = Gf(mesh=dlr, target_shape=[])
-    K = np.empty((n_tau, len(dlr)))  # g(tau) of each DLR coefficient alone: one exponential each
-    for l in range(len(dlr)):
-        unit.data[:] = 0
-        unit.data[l] = 1
-        K[:, l] = make_gf_imtime(unit, n_tau).data.real
-    # g'(tau) = -w g(tau) for the coefficient at the DLR frequency w (MeshDLR holds beta w); not -log(g(dtau) / g(0))
-    # / dtau, which underflows for the nodes beyond beta w ~ -745
-    rate = np.real(dlr.values()) / mesh.beta
+    unit = Gf(mesh=dlr, target_shape=[r])
+    unit.data[:] = np.eye(r)
+    K = make_gf_imtime(unit, n_tau).data.real  # column l: g(tau) of the DLR coefficient l alone
     n_mom = 0 if moments is None else len(next(iter(moments.values())))
-    M1 = -(K[0] + K[-1])  # -(g(0) + g(beta)): the 1/iw moment
-    A = np.array([M1, rate * M1][:n_mom])  # and g'(0) + g'(beta): the 1/iw^2 moment
-    # c = c_p + N z with A c_p = moments and A N = 0, z by least squares (a free fit: c_p = 0, N = 1)
-    N = np.linalg.svd(A)[2][n_mom:].T if n_mom > 0 else np.eye(len(dlr))
+    # -(g(0) + g(beta)) is the 1/iw moment, g'(0) + g'(beta) the 1/iw^2 one; g' = -w g for the coefficient at w
+    M1 = -(K[0] + K[-1])
+    A = np.array([M1, np.real(dlr.values()) / mesh.beta * M1])[:n_mom]
+    # c = c_p + N z with A c_p = moments and A N = 0, z by least squares
+    N = np.linalg.svd(A)[2][n_mom:].T if n_mom else np.eye(r)
     KN_pinv = np.linalg.pinv(K @ N, rcond=mesh.eps)
 
     g_dlr = BlockGf(mesh=dlr, gf_struct=[(bl, g.target_shape[0]) for bl, g in g_tau])
     for bl, g in g_tau:
-        for i, j in np.ndindex(*g.target_shape):
-            c_p = np.zeros(len(dlr))
-            if n_mom > 0:
-                c_p = np.linalg.lstsq(A, np.array([m[i, j] for m in moments[bl]]), rcond=None)[0]
-            g_dlr[bl].data[:, i, j] = c_p + N @ (KN_pinv @ (g.data[:, i, j] - K @ c_p))
+        G = g.data.reshape(n_tau, -1)
+        c_p = (np.linalg.lstsq(A, np.reshape(moments[bl], (n_mom, -1)), rcond=None)[0] if n_mom
+               else np.zeros((r, G.shape[1])))
+        g_dlr[bl].data[:] = (c_p + N @ (KN_pinv @ (G - K @ c_p))).reshape(g_dlr[bl].data.shape)  # N last: A c = moments exactly
     return g_dlr
