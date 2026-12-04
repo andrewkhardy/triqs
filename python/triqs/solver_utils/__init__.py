@@ -23,13 +23,14 @@ Provides:
 - tail_fit: High-frequency tail fitting for self-energy BlockGf
 - make_gf_dlr_imfreq: Convert ImFreq Green's function to DLR ImFreq representation
 - dlr_inputs: Delta(iw) and D0(iw) on MeshDLRImFreq, the one input form of the solve_generic functions
+- fit_gf_dlr_moments: the DLR fit of a measured G(tau) or F(tau) with its known moments held
 - charges, density_interaction, polarization: the charge channel of a retarded density-density interaction
 """
 
 from .results import SolverResults
 from .tail_fit import tail_fit
-from .gf_utils import make_gf_dlr_imfreq, dlr_inputs
+from .gf_utils import make_gf_dlr_imfreq, dlr_inputs, fit_gf_dlr_moments
 from .bosonic import orbitals, charges, static_density_interaction, density_interaction, polarization
 
-__all__ = ['SolverResults', 'tail_fit', 'make_gf_dlr_imfreq', 'dlr_inputs', 'orbitals', 'charges',
+__all__ = ['SolverResults', 'tail_fit', 'make_gf_dlr_imfreq', 'dlr_inputs', 'fit_gf_dlr_moments', 'orbitals', 'charges',
            'static_density_interaction', 'density_interaction', 'polarization']

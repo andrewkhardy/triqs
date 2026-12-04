@@ -18,8 +18,8 @@
 import numpy as np
 
 from triqs.gfs import (
-    Gf, BlockGf, Block2Gf, MeshImFreq, MeshDLRImFreq,
-    make_gf_dlr, make_gf_imfreq,
+    Gf, BlockGf, Block2Gf, MeshImFreq, MeshDLRImFreq, MeshDLR,
+    make_gf_dlr, make_gf_imfreq, make_gf_imtime,
 )
 
 
@@ -196,3 +196,37 @@ def dlr_inputs(Delta_iw, D0_iw=None, w_max=None, eps=1e-10):
         return to_dlr(Delta_iw), None
     D0 = {(b1, b2): to_dlr(d0) for (b1, b2), d0 in D0_iw}
     return to_dlr(Delta_iw), Block2Gf(list(D0_iw.indices1), list(D0_iw.indices2), lambda b1, b2: D0[b1, b2])
+
+
+def fit_gf_dlr_moments(g_tau, mesh, moments=None):
+    """The least-squares fit of a measured BlockGf g_tau (MeshImTime) onto the DLR basis of mesh (MeshDLRImFreq),
+    holding its known high-frequency moments: moments[bl] = [M1] (the 1/iw moment) or [M1, M2] (and the 1/iw^2 one),
+    as many in every block; None: a free fit. The basis directions below mesh.eps are dropped. A free fit misses the
+    moments through the noisy ends of g(tau), and a self-energy F G^-1 or G0^-1 - G^-1 at the high nodes inherits
+    that error times w. Returns the BlockGf of DLR coefficients (MeshDLR)."""
+    dlr = MeshDLR(mesh)
+    n_tau = len(next(iter(g_tau))[1].mesh)
+    unit = Gf(mesh=dlr, target_shape=[])
+    K = np.empty((n_tau, len(dlr)))  # g(tau) of each DLR coefficient alone: one exponential each
+    for l in range(len(dlr)):
+        unit.data[:] = 0
+        unit.data[l] = 1
+        K[:, l] = make_gf_imtime(unit, n_tau).data.real
+    # g'(tau) = -w g(tau) for the coefficient at the DLR frequency w (MeshDLR holds beta w); not -log(g(dtau) / g(0))
+    # / dtau, which underflows for the nodes beyond beta w ~ -745
+    rate = np.real(dlr.values()) / mesh.beta
+    n_mom = 0 if moments is None else len(next(iter(moments.values())))
+    M1 = -(K[0] + K[-1])  # -(g(0) + g(beta)): the 1/iw moment
+    A = np.array([M1, rate * M1][:n_mom])  # and g'(0) + g'(beta): the 1/iw^2 moment
+    # c = c_p + N z with A c_p = moments and A N = 0, z by least squares (a free fit: c_p = 0, N = 1)
+    N = np.linalg.svd(A)[2][n_mom:].T if n_mom > 0 else np.eye(len(dlr))
+    KN_pinv = np.linalg.pinv(K @ N, rcond=mesh.eps)
+
+    g_dlr = BlockGf(mesh=dlr, gf_struct=[(bl, g.target_shape[0]) for bl, g in g_tau])
+    for bl, g in g_tau:
+        for i, j in np.ndindex(*g.target_shape):
+            c_p = np.zeros(len(dlr))
+            if n_mom > 0:
+                c_p = np.linalg.lstsq(A, np.array([m[i, j] for m in moments[bl]]), rcond=None)[0]
+            g_dlr[bl].data[:, i, j] = c_p + N @ (KN_pinv @ (g.data[:, i, j] - K @ c_p))
+    return g_dlr
