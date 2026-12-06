@@ -2234,6 +2234,15 @@ namespace triqs::det_manip {
       return r > 0.01 * precision_warning and r > 100 * rounding;
     }
 
+    protected:
+    // The step of set_auto_regenerate, after an operation (also for subclasses that update mat_inv themselves)
+    void auto_regenerate_step() {
+      if (auto_regenerate and N > 0 and residual_too_large()) {
+        regenerate();
+        ++n_auto_regenerate;
+      }
+    }
+
     public:
     /**
      * @brief Complete the last try-operation.
@@ -2264,10 +2273,7 @@ namespace triqs::det_manip {
 
       det  = newdet;
       sign = newsign;
-      if (auto_regenerate and N > 0 and last_try != Refill and residual_too_large()) {
-        regenerate();
-        ++n_auto_regenerate;
-      }
+      if (last_try != Refill) auto_regenerate_step();
       ++n_opts;
       if (n_opts > n_opts_max_before_check) check_mat_inv();
       last_try = NoTry;
