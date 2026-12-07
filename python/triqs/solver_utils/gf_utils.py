@@ -17,6 +17,8 @@
 
 import numpy as np
 
+import triqs.utility.mpi as mpi
+
 from triqs.gfs import (
     Gf, BlockGf, Block2Gf, MeshImFreq, MeshImTime, MeshDLRImFreq, MeshDLRImTime, MeshDLR,
     make_gf_dlr, make_gf_imfreq, make_gf_imtime, fit_gf_dlr,
@@ -224,30 +226,57 @@ def dlr_inputs(Delta_iw, D0_iw=None, w_max=None, eps=1e-10):
     return to_dlr(Delta_iw), Block2Gf(list(D0_iw.indices1), list(D0_iw.indices2), lambda b1, b2: D0[b1, b2])
 
 
-def fit_gf_dlr_moments(g_tau, mesh, moments=None):
-    """The least-squares fit of a measured BlockGf g_tau (MeshImTime) onto the DLR basis of mesh (MeshDLRImFreq),
-    holding its known high-frequency moments: moments[bl] = [M1] (the 1/iw moment) or [M1, M2] (and the 1/iw^2 one),
-    as many in every block; None: a free fit. The basis directions below mesh.eps are dropped. A free fit misses the
-    moments through the noisy ends of g(tau), and a self-energy F G^-1 or G0^-1 - G^-1 at the high nodes inherits
-    that error times w. Returns the BlockGf of DLR coefficients (MeshDLR)."""
-    dlr = MeshDLR(mesh)
+def fit_gf_dlr_moments(g_tau, mesh, moments, eps):
+    """The least-squares fit of a measured BlockGf g_tau (MeshImTime) onto the DLR of (mesh.w_max, eps), holding its
+    known high-frequency moments: moments[bl] = [M1] (the 1/iw moment) or [M1, M2] (and the 1/iw^2 one), as many in
+    every block; None: a free fit. A free fit misses the moments through the noisy ends of g(tau), and a self-energy
+    F G^-1 or G0^-1 - G^-1 at the high nodes inherits that error times w. eps is the accuracy the data supports, about
+    its noise: a finer basis fits the noise into cancelling coefficients (eps 1e-9 on CT-SEG's G(tau): sum |c| 2e5,
+    G0 m0 off by 7e-6, TBG 2528601). Returns the BlockGf of DLR coefficients on mesh (MeshDLR), from the fit evaluated
+    at mesh's nodes, which gives it back to mesh.eps. Reports how eps suits the data: the noise of g(tau) (the residual
+    of a fit on mesh's own basis), the residual the fit gives up per pole it drops over the noise squared (an F
+    statistic, ~1 when they carry noise only; >> 1: eps too coarse, signal missed) and sum |c| / 2 max |g(tau)| of the
+    diagonal (<= 1 for a sum of positive poles; >> 1: eps too fine, noise fitted)."""
+    def kernel(dlr):  # column l: g(tau) of the DLR coefficient l alone
+        unit = Gf(mesh=dlr, target_shape=[len(dlr)])
+        unit.data[:] = np.eye(len(dlr))
+        return make_gf_imtime(unit, n_tau).data.real
+
+    dlr = MeshDLR(MeshDLRImFreq(mesh.beta, str(mesh.statistic), mesh.w_max, eps, True))
     r = len(dlr)
     n_tau = len(next(iter(g_tau))[1].mesh)
-    unit = Gf(mesh=dlr, target_shape=[r])
-    unit.data[:] = np.eye(r)
-    K = make_gf_imtime(unit, n_tau).data.real  # column l: g(tau) of the DLR coefficient l alone
+    K, K_mesh = kernel(dlr), kernel(MeshDLR(mesh))
+    K_mesh_pinv = np.linalg.pinv(K_mesh, rcond=mesh.eps)
     n_mom = 0 if moments is None else len(next(iter(moments.values())))
     # -(g(0) + g(beta)) is the 1/iw moment, g'(0) + g'(beta) the 1/iw^2 one; g' = -w g for the coefficient at w
     M1 = -(K[0] + K[-1])
     A = np.array([M1, np.real(dlr.values()) / mesh.beta * M1])[:n_mom]
     # c = c_p + N z with A c_p = moments and A N = 0, z by least squares
     N = np.linalg.svd(A)[2][n_mom:].T if n_mom else np.eye(r)
-    KN_pinv = np.linalg.pinv(K @ N, rcond=mesh.eps)
+    KN_pinv = np.linalg.pinv(K @ N, rcond=eps)
 
-    g_dlr = BlockGf(mesh=dlr, gf_struct=[(bl, g.target_shape[0]) for bl, g in g_tau])
+    gf_struct = [(bl, g.target_shape[0]) for bl, g in g_tau]
+    g_dlr, g_iw = BlockGf(mesh=dlr, gf_struct=gf_struct), BlockGf(mesh=mesh, gf_struct=gf_struct)
+    noise, f_stat, cancel, g_max = [], [], [], 0.0
     for bl, g in g_tau:
         G = g.data.reshape(n_tau, -1)
         c_p = (np.linalg.lstsq(A, np.reshape(moments[bl], (n_mom, -1)), rcond=None)[0] if n_mom
                else np.zeros((r, G.shape[1])))
-        g_dlr[bl].data[:] = (c_p + N @ (KN_pinv @ (G - K @ c_p))).reshape(g_dlr[bl].data.shape)  # N last: A c = moments exactly
-    return g_dlr
+        c = c_p + N @ (KN_pinv @ (G - K @ c_p))  # N last: A c = moments exactly
+        g_dlr[bl].data[:] = c.reshape(g_dlr[bl].data.shape)
+        for w in mesh:
+            g_iw[bl][w] = g_dlr[bl](w.value)
+        n = g.target_shape[0]
+        diag = np.arange(n) * (n + 1)
+        ssr_mesh = np.sum(np.abs(G - K_mesh @ (K_mesh_pinv @ G))**2, axis=0)
+        sigma2 = ssr_mesh / (n_tau - len(K_mesh_pinv))
+        noise.append(np.sqrt(sigma2.max()))
+        if len(K_mesh_pinv) > r:
+            f_stat.append(np.max((np.sum(np.abs(G - K @ c)**2, axis=0) - ssr_mesh) / (len(K_mesh_pinv) - r) / sigma2))
+        cancel.append(np.max(np.abs(c[:, diag]).sum(0) / (2 * np.abs(G[:, diag]).max(0))))
+        g_max = max(g_max, np.abs(G).max())
+    mpi.report(f"fit_gf_dlr_moments: eps {eps:.0e} ({r} of {len(K_mesh_pinv)} poles): noise of g(tau) {max(noise):.1e} "
+               f"({max(noise) / g_max:.1e} of max |g|); residual per dropped pole / noise^2 "
+               f"{max(f_stat) if f_stat else float('nan'):.2f} (~1; >> 1: eps too coarse); "
+               f"sum |c| / 2 max |g| {max(cancel):.2f} (<= 1 for positive poles; >> 1: eps too fine)")
+    return make_gf_dlr(g_iw)
