@@ -36,6 +36,7 @@
 #include <cmath>
 #include <list>
 #include <mutex>
+#include <optional>
 #include <string>
 
 namespace triqs::gfs {
@@ -65,13 +66,13 @@ namespace triqs::gfs {
       array<dcomplex, 1> phase_in, phase_out;
       array<dcomplex, 1> tail_in_p, tail_in_n, tail_out_p, tail_out_n;
 
-      explicit real_fourier_cache(mesh_pair_key const &k) : key(k), phase_in(k.L), phase_out(k.L) {
+      real_fourier_cache(mesh_pair_key const &k, unsigned flags) : key(k), phase_in(k.L), phase_out(k.L) {
         buf    = fftw_alloc_complex(k.L * k.n_others);
         auto n = static_cast<int>(k.n_others);
         std::array<int, 1> dims{static_cast<int>(k.L)};
         {
           std::lock_guard lock{fftw_planner_mutex()};
-          plan = fftw_plan_many_dft(1, dims.data(), n, buf, nullptr, n, 1, buf, nullptr, n, 1, k.sign, FFTW_MEASURE);
+          plan = fftw_plan_many_dft(1, dims.data(), n, buf, nullptr, n, 1, buf, nullptr, n, 1, k.sign, flags);
         }
         if (plan == nullptr) {
           fftw_free(buf);
@@ -93,7 +94,14 @@ namespace triqs::gfs {
     constexpr std::size_t max_cached = 4;
     thread_local std::list<real_fourier_cache> cache_list;
 
+    // Off (fourier_real_cache() false): a fresh FFTW_ESTIMATE entry per call, outside the cache.
+    thread_local std::optional<real_fourier_cache> uncached;
+
     real_fourier_cache &get_cache(mesh_pair_key const &key, auto &&init) {
+      if (not fourier_real_cache()) {
+        init(uncached.emplace(key, FFTW_ESTIMATE));
+        return *uncached;
+      }
       for (auto it = cache_list.begin(); it != cache_list.end(); ++it) {
         if (it->key == key) {
           cache_list.splice(cache_list.begin(), cache_list, it);
@@ -101,7 +109,7 @@ namespace triqs::gfs {
         }
       }
       if (cache_list.size() >= max_cached) cache_list.pop_back();
-      auto &c = cache_list.emplace_front(key);
+      auto &c = cache_list.emplace_front(key, FFTW_MEASURE);
       init(c);
       return c;
     }
@@ -121,6 +129,11 @@ namespace triqs::gfs {
       return mom_12;
     }
   } // namespace
+
+  bool &fourier_real_cache() {
+    static bool on = false;
+    return on;
+  }
 
   // ------------------------ DIRECT TRANSFORM --------------------------------------------
 

@@ -75,7 +75,9 @@ namespace triqs::gfs {
   inline gf_vec_t<mesh::dlr_imfreq> _fourier_impl(mesh::dlr_imfreq const &, gf_vec_cvt<mesh::dlr_imtime> gt) { return make_gf_dlr_imfreq(gt); }
   inline gf_vec_t<mesh::dlr_imtime> _fourier_impl(mesh::dlr_imtime const &, gf_vec_cvt<mesh::dlr_imfreq> gw) { return make_gf_dlr_imtime(gw); }
 
-  // real
+  // real. fourier_real_cache() = true keeps the FFTW plans and phase factors of the last mesh pairs between calls
+  // (off by default: every call plans and computes them afresh).
+  bool &fourier_real_cache();
   gf_vec_t<mesh::refreq> _fourier_impl(mesh::refreq const &w_mesh, gf_vec_cvt<mesh::retime> gt, array_const_view<dcomplex, 2> known_moments = {});
   gf_vec_t<mesh::retime> _fourier_impl(mesh::retime const &t_mesh, gf_vec_cvt<mesh::refreq> gw, array_const_view<dcomplex, 2> known_moments = {});
 

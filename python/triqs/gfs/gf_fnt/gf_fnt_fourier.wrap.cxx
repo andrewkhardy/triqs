@@ -826,10 +826,23 @@ g_in : {par_1}
 )DOC",
                    {{c2py::python_typename<triqs::gfs::gf_view<triqs::mesh::imfreq, triqs::gfs::scalar_valued>>()},
                     {c2py::python_typename<triqs::gfs::gf_const_view<triqs::mesh::imtime, triqs::gfs::scalar_valued>>()}});
+// set_fourier_real_cache
+static auto const _c2py_fun_1 =
+   c2py::dispatcher_f_kw_t{c2py::cfun([](bool on) { return triqs::gfs::set_fourier_real_cache(on); }, "on")};
+
+static const auto _c2py_doc_1 = _c2py_fun_1.doc(R"DOC(
+Keep the real time/frequency Fourier plans and phase factors between calls (on) or not (off, the default).
+
+Parameters
+----------
+on : {par_0}
+)DOC",
+                                                {{c2py::python_typename<bool>()}}, {c2py::python_typename<void>()});
 //--------------------- module function table  -----------------------------
 
 static PyMethodDef module_methods[] = {
    {"set_from_fourier", (PyCFunction)c2py::pyfkw<_c2py_fun_0>, METH_VARARGS | METH_KEYWORDS, _c2py_doc_0.c_str()},
+   {"set_fourier_real_cache", (PyCFunction)c2py::pyfkw<_c2py_fun_1>, METH_VARARGS | METH_KEYWORDS, _c2py_doc_1.c_str()},
    {nullptr, nullptr, 0, nullptr} // Sentinel
 };
 

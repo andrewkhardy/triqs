@@ -311,6 +311,9 @@ class Fourier(BaseBlock):
     *args, **kw
         Forwarded to :func:`~triqs.gfs.gf_fnt.set_from_fourier` (e.g. tail moments for
         Matsubara → imaginary-time transforms).
+    cache : bool
+        Real time/frequency only: keep the FFTW plan and phase factors of the mesh pair
+        for later calls (off by default).
 
     Attributes
     ----------
@@ -329,9 +332,9 @@ class Fourier(BaseBlock):
     >>> from triqs.gfs import Fourier, Gf
     >>> g_tau << Fourier(g_iw)
     """
-    def __init__ (self, G, *args, **kw):
+    def __init__ (self, G, *args, cache=False, **kw):
         BaseBlock.__init__(self, G, *args, **kw)
-        self.args, self.kw = args, kw
+        self.args, self.kw, self.cache = args, kw, cache
 
     def __str__(self):
         """Return ``"Fourier of gf"``.
@@ -356,7 +359,15 @@ class Fourier(BaseBlock):
         Gf
             ``G2``.
         """
-        G2.set_from_fourier(self.G, *self.args, **self.kw)
+        if not self.cache:
+            G2.set_from_fourier(self.G, *self.args, **self.kw)
+            return G2
+        from .gf_fnt import set_fourier_real_cache   # local: gf_fnt's converters import triqs.gfs
+        set_fourier_real_cache(True)
+        try:
+            G2.set_from_fourier(self.G, *self.args, **self.kw)
+        finally:
+            set_fourier_real_cache(False)
         return G2
 
 class LegendreToMatsubara (BaseBlock):

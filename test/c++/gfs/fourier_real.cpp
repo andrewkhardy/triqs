@@ -94,6 +94,7 @@ TEST(FourierReal, Tensor4) { test_fourier<4>(); }
 // repeated call reproduces the first one exactly, and that the result is unchanged once the cache has cycled through
 // more mesh pairs than it holds.
 TEST(FourierReal, CachedAgainstDirectSum) {
+  fourier_real_cache() = true;
   auto w_mesh = mesh::refreq{-10, 10, 401};
   auto t_mesh = make_adjoint_mesh(w_mesh);
   auto L      = w_mesh.size();
@@ -135,6 +136,10 @@ TEST(FourierReal, CachedAgainstDirectSum) {
   }
   auto Gt_again = make_gf_from_fourier(Gw, t_mesh);
   EXPECT_ARRAY_NEAR(Gt_again.data(), Gt.data(), 1e-13);
+
+  // Off (the default): the same transform without the cache
+  fourier_real_cache() = false;
+  EXPECT_ARRAY_NEAR(make_gf_from_fourier(Gw, t_mesh).data(), Gt.data(), 1e-13);
 }
 
 MAKE_MAIN;
