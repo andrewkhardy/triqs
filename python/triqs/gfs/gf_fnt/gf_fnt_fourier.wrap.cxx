@@ -837,7 +837,7 @@ Parameters
 ----------
 on : {par_0}
 )DOC",
-                                                {{c2py::python_typename<bool>()}}, {c2py::python_typename<void>()});
+                                                {{c2py::python_typename<bool>()}});
 //--------------------- module function table  -----------------------------
 
 static PyMethodDef module_methods[] = {
