@@ -63,15 +63,16 @@ def density_interaction(h_int, D0_iw, gf_struct):
     return U
 
 
-def charge_susceptibility(nn, N):
-    r"""The connected charge correlator :math:`\chi_{ab}(i\nu) = \langle N_a N_b\rangle(i\nu) - \beta \langle N_a\rangle
-    \langle N_b\rangle \delta_{\nu 0}`, real and symmetrized, from the measured nn (Gf of target (n_orb, n_orb) on a
-    bosonic mesh) and the charges N (``charges``)."""
-    chi = nn.copy()
-    c = nn.data.real.copy()
-    for k, w in enumerate(nn.mesh):
-        if w.index == 0:
-            c[k] -= nn.mesh.beta * np.outer(N, N)
+def charge_susceptibility(nn):
+    r"""The connected correlator :math:`\chi_{ab}(i\nu) = M_{ab}(i\nu) - M_{a1}(i\nu) M_{1b}(0) / M_{11}(0)`, real
+    and symmetrized, of nn = M, the measured correlator of the charges (``charges``) and, last, the identity (Gf of
+    target (n_orb + 1, n_orb + 1) on a bosonic mesh): :math:`\langle N_a N_b\rangle(i\nu) - \beta \langle N_a\rangle
+    \langle N_b\rangle \delta_{\nu 0}` with the means taken from the samples of the pairs, where the noise of the
+    beta <N_a><N_b> that cancels at nu = 0 cancels with it."""
+    M = nn.data.real
+    w0 = [w.index for w in nn.mesh].index(0)
+    c = M[:, :-1, :-1] - M[:, :-1, -1:] * M[w0, -1, :-1] / M[w0, -1, -1]
+    chi = Gf(mesh=nn.mesh, target_shape=c.shape[1:])
     chi.data[:] = 0.5 * (c + c.transpose(0, 2, 1))
     return chi
 
