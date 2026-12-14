@@ -433,6 +433,7 @@ namespace triqs::operators {
         monomials_.clear();
       } else {
         for (auto &m : monomials_) m.second *= a;
+        std::erase_if(monomials_, [](auto const &m) { return is_zero(m.second); });
       }
       return *this;
     }
@@ -587,6 +588,10 @@ namespace triqs::operators {
           for (auto const &tmp_op : op_m.first) product_m.push_back(tmp_op);
           normalize_and_insert(product_m, m.second * op_m.second, tmp_map);
         }
+      std::erase_if(tmp_map, [](auto const &m) {
+        using triqs::utility::is_zero;
+        return is_zero(m.second);
+      });
       std::swap(monomials_, tmp_map);
       return *this;
     }
