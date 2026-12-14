@@ -220,10 +220,12 @@ def fit_gf_dlr_moments(g_tau, mesh, moments, eps):
     r = len(dlr)
     n_tau = len(next(iter(g_tau))[1].mesh)
     K, K_mesh = kernel(dlr), kernel(MeshDLR(mesh))
-    K_mesh_pinv = np.linalg.pinv(K_mesh, rcond=mesh.eps)
     n_mom = 0 if moments is None else len(next(iter(moments.values())))
     # -(g(0) + g(beta)) is the 1/iw moment, g'(0) + g'(beta) the 1/iw^2 one; g' = -w g for the coefficient at w
     M1 = -(K[0] + K[-1])
+    # the end points of a binned g(tau) (cthyb, ctseg) average a half bin, off by g'(0) dtau / 4: left out of the fit
+    K, K_mesh = K[1:-1], K_mesh[1:-1]
+    K_mesh_pinv = np.linalg.pinv(K_mesh, rcond=mesh.eps)
     A = np.array([M1, np.real(dlr.values()) / mesh.beta * M1])[:n_mom]
     # c = c_p + N z with A c_p = moments and A N = 0, z by least squares
     N = np.linalg.svd(A)[2][n_mom:].T if n_mom else np.eye(r)
@@ -233,7 +235,7 @@ def fit_gf_dlr_moments(g_tau, mesh, moments, eps):
     g_dlr, g_iw = BlockGf(mesh=dlr, gf_struct=gf_struct), BlockGf(mesh=mesh, gf_struct=gf_struct)
     noise, f_stat, cancel, g_max = [], [], [], 0.0
     for bl, g in g_tau:
-        G = g.data.reshape(n_tau, -1)
+        G = g.data.reshape(n_tau, -1)[1:-1]
         c_p = (np.linalg.lstsq(A, np.reshape(moments[bl], (n_mom, -1)), rcond=None)[0] if n_mom
                else np.zeros((r, G.shape[1])))
         c = c_p + N @ (KN_pinv @ (G - K @ c_p))  # N last: A c = moments exactly
@@ -243,7 +245,7 @@ def fit_gf_dlr_moments(g_tau, mesh, moments, eps):
         n = g.target_shape[0]
         diag = np.arange(n) * (n + 1)
         ssr_mesh = np.sum(np.abs(G - K_mesh @ (K_mesh_pinv @ G))**2, axis=0)
-        sigma2 = ssr_mesh / (n_tau - len(K_mesh_pinv))
+        sigma2 = ssr_mesh / (n_tau - 2 - len(K_mesh_pinv))
         noise.append(np.sqrt(sigma2.max()))
         if len(K_mesh_pinv) > r:
             f_stat.append(np.max((np.sum(np.abs(G - K @ c)**2, axis=0) - ssr_mesh) / (len(K_mesh_pinv) - r) / sigma2))
