@@ -188,7 +188,11 @@ namespace triqs::mc_tools {
       if (exception_monitor->event_on_any_rank())
         throw std::runtime_error(fmt::format("[Rank {}] MC simulation stopped because an exception occurred on one of the MPI ranks", rank));
     }
-    if (cycle_monitor) cycle_monitor->finalize_communications();
+    if (cycle_monitor) {
+      // a rank stopped early (stop_callback, signal) is done too: else the ranks in overtime wait for it until their own stop
+      cycle_monitor->report_local_event();
+      cycle_monitor->finalize_communications();
+    }
 
     // final reports
     if (status == 1) report_ << fmt::format("[Rank {}] MC simulation stopped because stop_callback() returned true\n", rank);
