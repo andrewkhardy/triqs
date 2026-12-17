@@ -328,9 +328,12 @@ namespace triqs::mc_tools {
      *
      * @param params User-provided MC simulation parameters (see run_param_t); `ncycles` is the most cycles.
      * @param order The perturbation order of the current configuration.
+     * @param reweighting The factor the measures multiply the sign by, for a weight sampled by its modulus (CT-HYB's
+     * atomic_reweighting); none: 1. The sign printed is sum(sign * reweighting) / sum |reweighting|, the average sign the
+     * measures report, not the product of the move signs alone.
      * @return As warmup(), the same on every rank.
      */
-    int warmup_auto(run_param_t const &params, std::function<double()> order);
+    int warmup_auto(run_param_t const &params, std::function<double()> order, std::function<MCSignType()> reweighting = {});
 
     /**
      * @brief Run the accumulation phase at the cycle length that minimises the time per independent measurement.

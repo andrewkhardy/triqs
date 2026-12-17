@@ -423,7 +423,7 @@ namespace triqs::mc_tools {
 
   // Explicit template instantiations.
   template <DoubleOrComplex MCSignType>
-  int mc_generic<MCSignType>::warmup_auto(run_param_t const &params, std::function<double()> order) {
+  int mc_generic<MCSignType>::warmup_auto(run_param_t const &params, std::function<double()> order, std::function<MCSignType()> reweighting) {
     EXPECTS(params.ncycles > 0);
     struct guards {
       mc_generic &mc;
@@ -440,11 +440,14 @@ namespace triqs::mc_tools {
     // a window too short for an error gets 0, and a drift then fails the test)
     std::vector<double> series;
     MCSignType sign_sum = 0;
+    double weight_sum   = 0;
     auto p              = params;
     p.after_cycle_duty  = [&, duty = params.after_cycle_duty] {
       duty();
       series.push_back(order());
-      sign_sum += sign_;
+      MCSignType const r = reweighting ? reweighting() : MCSignType(1);
+      sign_sum += sign_ * r;
+      weight_sum += std::abs(r);
     };
     auto window = [&](std::size_t a, std::size_t b) {
       stat::log_binning<double> lb{0.0, -1};
@@ -475,7 +478,7 @@ namespace triqs::mc_tools {
       double const mean   = mpi::all_reduce(mB, params.comm) / ranks;
       passed_in_a_row     = std::abs(drift) <= 2 * sigma ? passed_in_a_row + 1 : 0;
       report(3) << fmt::format("  {} cycles: mean order {:.4g}, drift {:.3g} +- {:.2g}, sign {:.4g}{}\n", n, mean, drift, sigma,
-                               std::real(sign_sum) / double(n), passed_in_a_row >= 2 ? ": settled" : "");
+                               std::real(sign_sum) / weight_sum, passed_in_a_row >= 2 ? ": settled" : "");
       if (passed_in_a_row >= 2) return 0;
     }
     report << fmt::format("Warning: the perturbation order has not settled after {} warmup cycles\n", n);
