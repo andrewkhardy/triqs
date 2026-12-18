@@ -222,7 +222,12 @@ namespace triqs::mc_tools {
   int mc_generic<MCSignType>::measure_autocorrelation(run_param_t const &params, std::function<void(std::vector<double> &)> observables) {
     std::vector<double> x;
     std::vector<stat::log_binning<double>> series;
-    bool long_enough   = false;
+    bool long_enough = false, ended = false;
+    // the series are pooled, so every rank's ends with the first one's: a rank with slow moves held the others in
+    // overtime until max_time (SMnO d, 12-17: rank 0 did its 5e6 moves in 3 min, then waited 2 h)
+    std::unique_ptr<mpi::monitor> done;
+    if (mpi::has_env) done = std::make_unique<mpi::monitor>(params.comm);
+    std::int64_t calls = 0;
     auto p             = params;
     p.cycle_length     = 1;
     p.after_cycle_duty = [&, duty = params.after_cycle_duty] {
@@ -230,8 +235,9 @@ namespace triqs::mc_tools {
       observables(x);
       if (series.empty()) series.assign(x.size(), stat::log_binning<double>{0.0, -1});
       for (std::size_t i = 0; i < x.size(); ++i) series[i] << x[i];
-      // this rank's series ends at the first power of two n >= 1024 with n >= 200 x its own tau
+      // this rank's series ends at the first power of two n >= 1024 with n >= 200 x its own tau, or at ncycles
       long const n = series.empty() ? 0 : series[0].count();
+      if (done and params.ncycles > 0 and n >= params.ncycles) done->report_local_event();
       if (n >= 1024 and (n & (n - 1)) == 0) {
         double t_int = 0;
         for (auto const &s : series) {
@@ -240,11 +246,16 @@ namespace triqs::mc_tools {
         }
         double const t = t_int > 0 ? 0.5 / std::atanh(1 / (1 + 2 * t_int)) : 0.0;
         long_enough    = t > 0 and double(n) >= 200 * t;
+        if (done and long_enough) done->report_local_event();
       }
     };
-    p.stop_callback  = [&, stop = params.stop_callback] { return long_enough or stop(); };
-    int status       = warmup(p);
-    if (long_enough and status == 1) status = 0;   // ended by its length, not by the caller's stop_callback
+    p.stop_callback = [&, stop = params.stop_callback] {
+      if (done and ++calls % 64 == 0) ended = done->event_on_any_rank();
+      return long_enough or ended or stop();
+    };
+    int status = warmup(p);
+    if ((long_enough or ended) and status == 1) status = 0; // ended by a series' length, not by the caller's stop_callback
+    if (done) done->finalize_communications();
 
     double tau_int = 0;
     bool resolved  = !series.empty();

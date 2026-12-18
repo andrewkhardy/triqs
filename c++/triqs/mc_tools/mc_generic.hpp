@@ -306,7 +306,7 @@ namespace triqs::mc_tools {
      * tau_resolved = false. The series should be many tau long: the estimate is that of the longest bins.
      * Each rank ends its series at the first power of two n >= 1024 with n >= 200 x its own tau (the same estimate on its
      * series alone), `params.ncycles` at most: a fixed series long enough for the slowest models costs hours where a move
-     * is slow (CT-INT at order ~1000).
+     * is slow (CT-INT at order ~1000). The first rank to end its series ends every rank's.
      *
      * @param params User-provided MC simulation parameters (see run_param_t).
      * @param observables Fills its argument with the observables of the current configuration.
