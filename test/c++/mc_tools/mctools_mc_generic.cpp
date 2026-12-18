@@ -268,7 +268,7 @@ TEST(TRIQSMCToolsAutoCycle, AutocorrelationAndCycleLength) {
   EXPECT_EQ(cl.tau, 0);
 }
 
-// the series ends once it is 200 of its own tau long (a power of two >= 1024), far before ncycles, with the same tau; the
+// the series ends once the first rank's is 200 of its own tau long (a power of two >= 1024), far before ncycles; the
 // calibration stretch is 100 cycles at most, for a run whose ncycles only a time limit would end
 TEST(TRIQSMCToolsAutoCycle, SeriesLengthAndCalibrationCap) {
   double const q = 0.05, tau = -1 / std::log(1 - q); // 19.5 moves
@@ -285,9 +285,11 @@ TEST(TRIQSMCToolsAutoCycle, SeriesLengthAndCalibrationCap) {
   auto const &cl  = mc.get_cycle_length();
   EXPECT_TRUE(cl.tau_resolved);
   EXPECT_NEAR(cl.tau, tau, 0.5 * tau);
-  EXPECT_EQ(n & (n - 1), 0);         // a power of two
-  EXPECT_GE(double(n), 100 * tau);   // long enough (its own tau estimate is within a factor 2)
-  EXPECT_LE(n, 65536);               // far below ncycles: 200 tau ~ 3900, the next powers of two
+  // the first rank to end its series ends every rank's: that one is a power of two, long enough (its own tau estimate
+  // is within a factor 2); every rank stops far below ncycles (200 tau ~ 3900, the next powers of two)
+  bool const first = (n & (n - 1)) == 0 and double(n) >= 100 * tau;
+  EXPECT_TRUE(mpi::all_reduce(int(first), mpi::communicator{}, MPI_MAX));
+  EXPECT_LE(n, 65536);
 
   // ncycles / 20 = 500 above the cap: 100 calibration cycles, then the chosen length
   params.ncycles        = 10000;
