@@ -232,7 +232,7 @@ def fit_gf_dlr_moments(g_tau, mesh, moments):
     if n <= p:
         raise ValueError(f"fit_gf_dlr_moments: {n} bins for {p} DLR directions; the noise needs more bins (n_tau)")
 
-    blocks, Y, C_p = [], [], []
+    blocks, Y, C_p, measured = [], [], [], []
     for bl, g in g_tau:
         G = g.data.reshape(n_tau, -1)[1:-1]
         c_p = (np.linalg.lstsq(A, np.reshape(moments[bl], (n_mom, -1)), rcond=None)[0] if n_mom
@@ -240,12 +240,15 @@ def fit_gf_dlr_moments(g_tau, mesh, moments):
         blocks.append((bl, g.target_shape[0], G.shape[1]))
         Y.append(G - K @ c_p)
         C_p.append(c_p)
-    Y = np.concatenate(Y, axis=1)
+        measured.append(np.any(G != 0, axis=0))
+    Y, measured = np.concatenate(Y, axis=1), np.concatenate(measured)
     b = U.T @ Y
     sigma2 = (np.sum(np.abs(Y)**2, axis=0) - np.sum(np.abs(b)**2, axis=0)) / (n - p)
     dropped = np.concatenate([np.cumsum(np.abs(b[::-1])**2, axis=0)[::-1], np.zeros((1, Y.shape[1]))])
     m = Y.shape[1]
-    k = int(np.argmin(dropped + 2 * np.log(p * m) * np.arange(p + 1)[:, None] * sigma2, axis=0).max())
+    # an element the estimator never reaches (zero off-diagonal Delta) is its held moment alone, noiseless: no rank
+    ranks = np.argmin(dropped + 2 * np.log(p * m) * np.arange(p + 1)[:, None] * sigma2, axis=0)
+    k = int(ranks[measured].max(initial=0))
     Z = N @ (Vt[:k].T @ (b[:k] / s[:k, None]))
 
     g_dlr = BlockGf(mesh=dlr, gf_struct=[(bl, size) for bl, size, _ in blocks])
@@ -259,7 +262,7 @@ def fit_gf_dlr_moments(g_tau, mesh, moments):
         g_max = max(g_max, np.abs(G).max())
         col += w
     noise = np.sqrt(sigma2.max())
-    live = sigma2 > 0
+    live = measured & (sigma2 > 0)
     f_stat = np.max(dropped[k, live] / ((p - k) * sigma2[live])) if k < p and live.any() else float('nan')
     mpi.report(f"fit_gf_dlr_moments: rank {k} of {p} on the mesh's {r} poles ({n_mom} moments held); noise of g(tau) "
                f"{noise:.1e} ({noise / g_max:.1e} of max |g|); dropped residual per direction / noise^2 {f_stat:.2f} "
