@@ -204,14 +204,13 @@ def fit_gf_dlr_moments(g_tau, mesh, moments):
     """The least-squares fit of a measured BlockGf g_tau (MeshImTime) onto the DLR basis of mesh, holding its known
     high-frequency moments: moments[bl] = [M1] (the 1/iw moment) or [M1, M2] (and the 1/iw^2 one), as many in every
     block; None: a free fit. A free fit misses the moments through the noisy ends of g(tau), and a self-energy F G^-1
-    or G0^-1 - G^-1 at the high nodes inherits that error times w. The fit is truncated at the noise of the data: the
-    noise of each element is the residual outside the span of mesh's basis over its degrees of freedom, and each
-    element keeps the singular directions of the basis whose drop would cost more than 2 ln(p m) times that noise
-    squared (p directions, m elements); the largest of these ranks is used for every element, so one linear map keeps
-    the symmetries between them. Derivation: quantum_espresso Materials/notes/dlr_fit.tex. Returns the BlockGf of DLR
-    coefficients on MeshDLR(mesh). Reports the rank, the noise of g(tau), the residual of the dropped directions per
-    direction over the noise squared (~1 when they carry noise only) and sum |c| / 2 max |g(tau)| of the diagonal
-    (~1 for positive spectral weight; >> 1: noise kept)."""
+    or G0^-1 - G^-1 at the high nodes inherits that error times w. The fit uses the whole basis of mesh (the solver's
+    w_max and eps), so it is unbiased to mesh.eps and of least variance among unbiased linear fits: a fit truncated at
+    the noise of one solve drops signal of that size in every solve, a bias that averages over solves never remove. An
+    element the estimator never reaches (zero off-diagonal Delta) is its held moments alone. Returns the BlockGf of DLR
+    coefficients on MeshDLR(mesh). Reports the noise of g(tau) (the residual outside the basis over its degrees of
+    freedom) and sum |c| / 2 max |g(tau)| of the diagonal (~1 for positive spectral weight; >> 1: noise in the
+    coefficients, which cancels at every tau and node)."""
     dlr = MeshDLR(mesh)
     r = len(dlr)
     n_tau = len(next(iter(g_tau))[1].mesh)
@@ -225,46 +224,30 @@ def fit_gf_dlr_moments(g_tau, mesh, moments):
     K = K[1:-1]
     n = len(K)
     A = np.array([M1, np.real(dlr.values()) / mesh.beta * M1])[:n_mom]
-    # c = c_p + N z with A c_p = moments and A N = 0, z on the singular directions of K N
+    # c = c_p + N z with A c_p = moments and A N = 0, z by least squares on K N
     N = np.linalg.svd(A)[2][n_mom:].T if n_mom else np.eye(r)
-    U, s, Vt = np.linalg.svd(K @ N, full_matrices=False)
-    p = len(s)
-    if n <= p:
-        raise ValueError(f"fit_gf_dlr_moments: {n} bins for {p} DLR directions; the noise needs more bins (n_tau)")
+    KN = K @ N
+    if n <= KN.shape[1]:
+        raise ValueError(f"fit_gf_dlr_moments: {n} bins for {KN.shape[1]} DLR directions; raise n_tau")
 
-    blocks, Y, C_p, measured = [], [], [], []
+    g_dlr = BlockGf(mesh=dlr, gf_struct=[(bl, g.target_shape[0]) for bl, g in g_tau])
+    noise, cancel, g_max = 0.0, [], 0.0
     for bl, g in g_tau:
-        G = g.data.reshape(n_tau, -1)[1:-1]
+        G = g.data.reshape(n_tau, -1)
         c_p = (np.linalg.lstsq(A, np.reshape(moments[bl], (n_mom, -1)), rcond=None)[0] if n_mom
                else np.zeros((r, G.shape[1])))
-        blocks.append((bl, g.target_shape[0], G.shape[1]))
-        Y.append(G - K @ c_p)
-        C_p.append(c_p)
-        measured.append(np.any(G != 0, axis=0))
-    Y, measured = np.concatenate(Y, axis=1), np.concatenate(measured)
-    b = U.T @ Y
-    sigma2 = (np.sum(np.abs(Y)**2, axis=0) - np.sum(np.abs(b)**2, axis=0)) / (n - p)
-    dropped = np.concatenate([np.cumsum(np.abs(b[::-1])**2, axis=0)[::-1], np.zeros((1, Y.shape[1]))])
-    m = Y.shape[1]
-    # an element the estimator never reaches (zero off-diagonal Delta) is its held moment alone, noiseless: no rank
-    ranks = np.argmin(dropped + 2 * np.log(p * m) * np.arange(p + 1)[:, None] * sigma2, axis=0)
-    k = int(ranks[measured].max(initial=0))
-    Z = N @ (Vt[:k].T @ (b[:k] / s[:k, None]))
-
-    g_dlr = BlockGf(mesh=dlr, gf_struct=[(bl, size) for bl, size, _ in blocks])
-    cancel, g_max, col = [], 0.0, 0
-    for (bl, size, w), c_p in zip(blocks, C_p):
-        c = c_p + Z[:, col:col + w]
+        Y = G[1:-1] - K @ c_p
+        z = np.linalg.lstsq(KN, Y, rcond=None)[0]
+        measured = np.any(G != 0, axis=0)
+        z[:, ~measured] = 0
+        c = c_p + N @ z
         g_dlr[bl].data[:] = c.reshape(g_dlr[bl].data.shape)
+        size = g.target_shape[0]
         diag = np.arange(size) * (size + 1)
-        G = g_tau[bl].data.reshape(n_tau, -1)
         cancel.append(np.max(np.abs(c[:, diag]).sum(0) / (2 * np.abs(G[:, diag]).max(0))))
         g_max = max(g_max, np.abs(G).max())
-        col += w
-    noise = np.sqrt(sigma2.max())
-    live = measured & (sigma2 > 0)
-    f_stat = np.max(dropped[k, live] / ((p - k) * sigma2[live])) if k < p and live.any() else float('nan')
-    mpi.report(f"fit_gf_dlr_moments: rank {k} of {p} on the mesh's {r} poles ({n_mom} moments held); noise of g(tau) "
-               f"{noise:.1e} ({noise / g_max:.1e} of max |g|); dropped residual per direction / noise^2 {f_stat:.2f} "
-               f"(~1; >> 1: signal dropped); sum |c| / 2 max |g| {max(cancel):.2f} (~1 for positive poles; >> 1: noise kept)")
+        ssr = np.sum(np.abs(Y - KN @ z)**2, axis=0)[measured]
+        noise = max(noise, np.sqrt(ssr.max(initial=0) / (n - KN.shape[1])))
+    mpi.report(f"fit_gf_dlr_moments: {KN.shape[1]} directions on the mesh's {r} poles ({n_mom} moments held); noise of "
+               f"g(tau) {noise:.1e} ({noise / g_max:.1e} of max |g|); sum |c| / 2 max |g| {max(cancel):.2f}")
     return g_dlr
