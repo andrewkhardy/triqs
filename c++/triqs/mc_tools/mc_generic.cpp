@@ -488,8 +488,13 @@ namespace triqs::mc_tools {
       auto const [mA, vA] = window(n / 2, 3 * n / 4);
       auto const [mB, vB] = window(3 * n / 4, n);
       double const ranks  = params.comm.size();
-      double const drift  = mpi::all_reduce(mB - mA, params.comm) / ranks;
-      double const sigma  = std::sqrt(mpi::all_reduce(vA + vB, params.comm)) / ranks;
+      double const d      = mB - mA;
+      double const drift  = mpi::all_reduce(d, params.comm) / ranks;
+      // the larger of the binning's error (right only for windows many autocorrelation times long) and the spread of the
+      // ranks' drifts (independent chains: right for any autocorrelation; LNO dimer 7756594 failed to settle without it)
+      double var = mpi::all_reduce(vA + vB, params.comm) / (ranks * ranks);
+      if (ranks > 1) var = std::max(var, (mpi::all_reduce(d * d, params.comm) - ranks * drift * drift) / (ranks * (ranks - 1)));
+      double const sigma = std::sqrt(var);
       double const mean   = mpi::all_reduce(mB, params.comm) / ranks;
       passed_in_a_row     = std::abs(drift) <= 2 * sigma ? passed_in_a_row + 1 : 0;
       report(3) << fmt::format("  {} cycles: mean order {:.4g}, drift {:.3g} +- {:.2g}, sign {:.4g}{}\n", n, mean, drift, sigma,

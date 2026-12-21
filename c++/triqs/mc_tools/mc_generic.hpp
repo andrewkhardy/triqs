@@ -320,8 +320,9 @@ namespace triqs::mc_tools {
      * @details Runs warmup cycles of `params.cycle_length` moves in doubling stages of 100, 200, 400, ... cycles and
      * records `order()` after every cycle (and after `params.after_cycle_duty`). After the stage ending at n cycles, the
      * first half is taken as the transient: the drift of the mean order from the quarter [n/2, 3n/4) to [3n/4, n),
-     * averaged over the ranks (independent chains), is compared with its standard error, from a log binning of each
-     * window (autocorrelation included) pooled over the ranks. A drift within two standard errors at two stages in a
+     * averaged over the ranks (independent chains), is compared with its standard error: the larger of a log binning of
+     * each window pooled over the ranks and the spread of the ranks' drifts, which holds for any autocorrelation time
+     * (the binning underestimates the error when the windows are not many autocorrelation times long). A drift within two standard errors at two stages in a
      * row ends the warmup, at most twice as long as needed. The ranks agree between the stages, never inside a callback.
      * It also ends after `params.ncycles` cycles (with a warning: the order has not settled) or when
      * `params.stop_callback` returns true on any rank.
