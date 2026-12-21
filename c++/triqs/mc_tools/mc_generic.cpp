@@ -473,7 +473,9 @@ namespace triqs::mc_tools {
     };
 
     // doubling stages of 100, 200, 400, ... cycles; after the stage ending at n cycles, the drift of the order between the
-    // quarters [n/2, 3n/4) and [3n/4, n), averaged over the ranks (independent chains), against its standard error
+    // quarters [n/2, 3n/4) and [3n/4, n), averaged over the ranks (independent chains), against the larger of two standard
+    // errors and 1 % of the mean order (a relative floor, as cthyb/ctseg/ctint upstream's 3 %: a stationary order passes it
+    // whatever its noise estimate)
     constexpr std::int64_t first_stage = 100;
     int passed_in_a_row                = 0;
     std::int64_t n                     = 0;
@@ -483,7 +485,10 @@ namespace triqs::mc_tools {
       resume_counters_ = true;
       p.initial_sign   = default_initial_sign; // the first stage sets it
       n                = std::int64_t(series.size());
-      if (int const status = mpi::all_reduce(st, params.comm, MPI_MAX); status != 0) return status;
+      if (int const status = mpi::all_reduce(st, params.comm, MPI_MAX); status != 0) {
+        if (status == 1) report << fmt::format("Warning: the warmup was cut by its stop_callback after {} cycles, before the order settled\n", n);
+        return status;
+      }
 
       auto const [mA, vA] = window(n / 2, 3 * n / 4);
       auto const [mB, vB] = window(3 * n / 4, n);
@@ -496,7 +501,7 @@ namespace triqs::mc_tools {
       if (ranks > 1) var = std::max(var, (mpi::all_reduce(d * d, params.comm) - ranks * drift * drift) / (ranks * (ranks - 1)));
       double const sigma = std::sqrt(var);
       double const mean   = mpi::all_reduce(mB, params.comm) / ranks;
-      passed_in_a_row     = std::abs(drift) <= 2 * sigma ? passed_in_a_row + 1 : 0;
+      passed_in_a_row     = std::abs(drift) <= std::max(2 * sigma, 0.01 * std::abs(mean)) ? passed_in_a_row + 1 : 0;
       report(3) << fmt::format("  {} cycles: mean order {:.4g}, drift {:.3g} +- {:.2g}, sign {:.4g}{}\n", n, mean, drift, sigma,
                                std::real(sign_sum) / weight_sum, passed_in_a_row >= 2 ? ": settled" : "");
       if (passed_in_a_row >= 2) return 0;

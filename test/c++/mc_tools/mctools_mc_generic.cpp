@@ -339,6 +339,14 @@ TEST(TRIQSMCToolsAutoWarmup, SettlesAfterTheTransient) {
   mc0.add_move(move_relax{y, mc0.get_rng(), 0.01}, "relax");
   EXPECT_EQ(mc0.warmup_auto(params, [] { return 3.0; }), 0);
   EXPECT_EQ(mc0.get_current_cycle_number(), 200);
+
+  // a stationary order of 1000 with an autocorrelation time (1000 moves) far longer than the first windows: the binning
+  // underestimates the drift's error there, and the 1 % floor ends the warmup at the first two stages anyway
+  triqs::mc_tools::mc_generic<double> mc1{"mt19937_64", 0x3c6ef372ull, 0};
+  double z = 0;
+  mc1.add_move(move_relax{z, mc1.get_rng(), 0.001}, "relax");
+  EXPECT_EQ(mc1.warmup_auto(params, [&z] { return 1000 + z; }), 0);
+  EXPECT_EQ(mc1.get_current_cycle_number(), 200);
 }
 
 TEST_F(TRIQSMCTools, MCGenericPropagateException) {

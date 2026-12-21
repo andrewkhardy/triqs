@@ -322,10 +322,11 @@ namespace triqs::mc_tools {
      * first half is taken as the transient: the drift of the mean order from the quarter [n/2, 3n/4) to [3n/4, n),
      * averaged over the ranks (independent chains), is compared with its standard error: the larger of a log binning of
      * each window pooled over the ranks and the spread of the ranks' drifts, which holds for any autocorrelation time
-     * (the binning underestimates the error when the windows are not many autocorrelation times long). A drift within two standard errors at two stages in a
-     * row ends the warmup, at most twice as long as needed. The ranks agree between the stages, never inside a callback.
-     * It also ends after `params.ncycles` cycles (with a warning: the order has not settled) or when
-     * `params.stop_callback` returns true on any rank.
+     * (the binning underestimates the error when the windows are not many autocorrelation times long). A drift within
+     * two standard errors, or within 1 % of the mean order (a floor that a stationary order passes whatever its noise
+     * estimate), at two stages in a row ends the warmup, at most twice as long as needed. The ranks agree between the
+     * stages, never inside a callback. It also ends after `params.ncycles` cycles or when `params.stop_callback` returns
+     * true on any rank, with a warning that the order has not settled; neither is an error, and the caller goes on.
      *
      * @param params User-provided MC simulation parameters (see run_param_t); `ncycles` is the most cycles.
      * @param order The perturbation order of the current configuration.
