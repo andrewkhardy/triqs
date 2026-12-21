@@ -200,17 +200,21 @@ def dlr_inputs(Delta_iw, D0_iw=None, w_max=None, eps=1e-10):
     return to_dlr(Delta_iw), Block2Gf(list(D0_iw.indices1), list(D0_iw.indices2), lambda b1, b2: D0[b1, b2])
 
 
-def fit_gf_dlr_moments(g_tau, mesh, moments):
+def fit_gf_dlr_moments(g_tau, mesh, moments, jackknife):
     """The least-squares fit of a measured BlockGf g_tau (MeshImTime) onto the DLR basis of mesh, holding its known
     high-frequency moments: moments[bl] = [M1] (the 1/iw moment) or [M1, M2] (and the 1/iw^2 one), as many in every
     block; None: a free fit. A free fit misses the moments through the noisy ends of g(tau), and a self-energy F G^-1
-    or G0^-1 - G^-1 at the high nodes inherits that error times w. The fit uses the whole basis of mesh (the solver's
-    w_max and eps), so it is unbiased to mesh.eps and of least variance among unbiased linear fits: a fit truncated at
-    the noise of one solve drops signal of that size in every solve, a bias that averages over solves never remove. An
-    element the estimator never reaches (zero off-diagonal Delta) is its held moments alone. Returns the BlockGf of DLR
-    coefficients on MeshDLR(mesh). Reports the noise of g(tau) (the residual outside the basis over its degrees of
-    freedom) and sum |c| / 2 max |g(tau)| of the diagonal (~1 for positive spectral weight; >> 1: noise in the
-    coefficients, which cancels at every tau and node)."""
+    or G0^-1 - G^-1 at the high nodes inherits that error times w. Collective over mpi.world: jackknife is this rank's
+    estimate of g_tau without its own measurements (the solver's G_tau_jack / F_tau_jack). The ranks sample
+    independently, so the jackknife variance of the fit's singular directions is their measured noise, correlations
+    between tau bins included. The fit keeps the leading k directions, k the smallest estimated error of g on the bins
+    (unbiased risk: a kept direction costs its variance, a dropped one its squared coefficient less its variance),
+    the largest k of the measured elements for every element, so one linear map keeps the symmetries between them.
+    On one rank the noise is not measured and the whole basis is kept. An element the estimator never reaches (zero
+    off-diagonal Delta) is its held moments alone. Derivation: quantum_espresso Materials/notes/dlr_fit.tex. Returns
+    the BlockGf of DLR coefficients on MeshDLR(mesh). Reports the rank, the measured noise of the kept directions
+    against the residual outside the basis (equal for noise uncorrelated between bins) and sum |c| / 2 max |g(tau)| of
+    the diagonal (~1 for positive spectral weight; >> 1: noise in the coefficients)."""
     dlr = MeshDLR(mesh)
     r = len(dlr)
     n_tau = len(next(iter(g_tau))[1].mesh)
@@ -224,30 +228,51 @@ def fit_gf_dlr_moments(g_tau, mesh, moments):
     K = K[1:-1]
     n = len(K)
     A = np.array([M1, np.real(dlr.values()) / mesh.beta * M1])[:n_mom]
-    # c = c_p + N z with A c_p = moments and A N = 0, z by least squares on K N
+    # c = c_p + N z with A c_p = moments and A N = 0, z on the singular directions of K N
     N = np.linalg.svd(A)[2][n_mom:].T if n_mom else np.eye(r)
-    KN = K @ N
-    if n <= KN.shape[1]:
-        raise ValueError(f"fit_gf_dlr_moments: {n} bins for {KN.shape[1]} DLR directions; raise n_tau")
+    U, s, Vt = np.linalg.svd(K @ N, full_matrices=False)
+    p = len(s)
+    if n <= p:
+        raise ValueError(f"fit_gf_dlr_moments: {n} bins for {p} DLR directions; raise n_tau")
 
-    g_dlr = BlockGf(mesh=dlr, gf_struct=[(bl, g.target_shape[0]) for bl, g in g_tau])
-    noise, cancel, g_max = 0.0, [], 0.0
+    blocks, Y, Yj, C_p, measured = [], [], [], [], []
     for bl, g in g_tau:
         G = g.data.reshape(n_tau, -1)
         c_p = (np.linalg.lstsq(A, np.reshape(moments[bl], (n_mom, -1)), rcond=None)[0] if n_mom
                else np.zeros((r, G.shape[1])))
-        Y = G[1:-1] - K @ c_p
-        z = np.linalg.lstsq(KN, Y, rcond=None)[0]
-        measured = np.any(G != 0, axis=0)
-        z[:, ~measured] = 0
-        c = c_p + N @ z
+        blocks.append((bl, g.target_shape[0], G.shape[1]))
+        Y.append(G[1:-1] - K @ c_p)
+        Yj.append(jackknife[bl].data.reshape(n_tau, -1)[1:-1] - K @ c_p)
+        C_p.append(c_p)
+        measured.append(np.any(G != 0, axis=0))
+    Y, measured = np.concatenate(Y, axis=1), np.concatenate(measured)
+    b = U.T @ Y
+    white = np.sqrt((np.sum(np.abs(Y)**2, axis=0) - np.sum(np.abs(b)**2, axis=0))[measured].max(initial=0) / (n - p))
+    if mpi.size > 1:
+        bj = np.array(mpi.world.allgather(U.T @ np.concatenate(Yj, axis=1)))
+        var = (mpi.size - 1) * np.mean(np.abs(bj - bj.mean(axis=0))**2, axis=0)
+        # risk[k]: kept directions j < k cost var_j, dropped ones |b_j|^2 - var_j
+        kept = np.concatenate([np.zeros((1, b.shape[1])), np.cumsum(var, axis=0)])
+        dropped = np.concatenate([np.cumsum((np.abs(b)**2 - var)[::-1], axis=0)[::-1], np.zeros((1, b.shape[1]))])
+        k = int(np.argmin(kept + dropped, axis=0)[measured].max(initial=0))
+        noise = f"measured noise of the kept directions {np.sqrt(var[:k, measured].max(initial=0)):.1e}"
+    else:
+        k = p
+        noise = "noise not measured on one rank: whole basis"
+    b[:, ~measured] = 0
+    Z = N @ (Vt[:k].T @ (b[:k] / s[:k, None]))
+
+    g_dlr = BlockGf(mesh=dlr, gf_struct=[(bl, size) for bl, size, _ in blocks])
+    cancel, g_max, col = [], 0.0, 0
+    for (bl, size, w), c_p in zip(blocks, C_p):
+        c = c_p + Z[:, col:col + w]
         g_dlr[bl].data[:] = c.reshape(g_dlr[bl].data.shape)
-        size = g.target_shape[0]
         diag = np.arange(size) * (size + 1)
+        G = g_tau[bl].data.reshape(n_tau, -1)
         cancel.append(np.max(np.abs(c[:, diag]).sum(0) / (2 * np.abs(G[:, diag]).max(0))))
         g_max = max(g_max, np.abs(G).max())
-        ssr = np.sum(np.abs(Y - KN @ z)**2, axis=0)[measured]
-        noise = max(noise, np.sqrt(ssr.max(initial=0) / (n - KN.shape[1])))
-    mpi.report(f"fit_gf_dlr_moments: {KN.shape[1]} directions on the mesh's {r} poles ({n_mom} moments held); noise of "
-               f"g(tau) {noise:.1e} ({noise / g_max:.1e} of max |g|); sum |c| / 2 max |g| {max(cancel):.2f}")
+        col += w
+    mpi.report(f"fit_gf_dlr_moments: rank {k} of {p} on the mesh's {r} poles ({n_mom} moments held); {noise}, "
+               f"residual outside the basis {white:.1e} per bin ({white / g_max:.1e} of max |g|); "
+               f"sum |c| / 2 max |g| {max(cancel):.2f}")
     return g_dlr

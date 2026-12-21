@@ -1,1 +1,2 @@
 add_python_test(test_make_gf_dlr_imfreq)
+add_python_test(test_fit_gf_dlr_moments MPI_NUMPROC 4)
