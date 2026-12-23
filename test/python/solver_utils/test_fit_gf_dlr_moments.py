@@ -4,7 +4,7 @@
 import numpy as np
 import triqs.utility.mpi as mpi
 import triqs.solver_utils.gf_utils as gu
-from triqs.gfs import Gf, BlockGf, MeshDLRImFreq, MeshImTime, make_gf_imtime
+from triqs.gfs import Gf, BlockGf, MeshDLR, MeshDLRImFreq, MeshImTime, make_gf_imtime
 
 beta, n_tau = 40., 4001
 mesh = MeshDLRImFreq(beta, 'Fermion', 10., 1e-10)
@@ -35,9 +35,9 @@ def fit(mean, jack):
     return make_gf_imtime(c, n_tau).data[:, 0, 0].real, np.abs(c.data).sum() / (2 * np.abs(mean).max())
 
 
-if mpi.size == 1:
-    R, rng = 32, np.random.default_rng(1)
-    samples = np.array([sample(rng, R) for _ in range(R)])
+def fit_ranks(samples):
+    """The fit of the mean of samples (R pretend ranks), their jackknife samples through a stand-in communicator."""
+    R = len(samples)
     mean = samples.mean(0)
     jack = (R * mean[None] - samples) / (R - 1)
 
@@ -58,15 +58,44 @@ if mpi.size == 1:
         for j in jack:
             fit(mean, j)
         gu.mpi.world = gather
-        g_jack, cancel = fit(mean, jack[0])
+        return fit(mean, jack[0])
     finally:
         gu.mpi.size, gu.mpi.world = real_size, real_world
-    g_whole, cancel_whole = fit(mean, jack[0])  # one rank: the whole basis
+
+
+if mpi.size == 1:
+    R, rng = 32, np.random.default_rng(1)
+    samples = np.array([sample(rng, R) for _ in range(R)])
+    g_jack, cancel = fit_ranks(samples)
+    g_whole, cancel_whole = fit(samples.mean(0), samples[0])  # one rank: the whole basis
     err, err_whole = np.sqrt(np.mean((g_jack - G)**2)), np.sqrt(np.mean((g_whole - G)**2))
     print(f"rms error {err:.2e} (whole basis {err_whole:.2e}), sum |c| / 2 max |g| {cancel:.2f} ({cancel_whole:.1e})")
     assert err < 0.8 * err_whole, (err, err_whole)
     assert cancel < 3 and cancel_whole > 1e3, (cancel, cancel_whole)
     assert np.abs(g_jack - G).max() < 5 * amp, np.abs(g_jack - G).max()
+
+    # QMC noise is correlated between bins: 3-20 times the white noise along every direction of the fit, also those of
+    # tiny singular value, which no physical g reaches. Without the bound on the drop cost a fluctuation there was kept
+    # (seed 1: rank 31, sum |c| / 2 max |g| 5e3; CTHYB at beta 500: up to 2e8). Seed 5 cancels to 8 at rank 22 with
+    # either rule, its g within 2e-4.
+    dlr = MeshDLR(mesh)
+    unit = Gf(mesh=dlr, target_shape=[len(dlr)])
+    unit.data[:] = np.eye(len(dlr))
+    K = make_gf_imtime(unit, n_tau).data.real
+    Nm = np.linalg.svd(-(K[:1] + K[-1:]))[2][1:].T
+    U_fit = np.linalg.svd(K[1:-1] @ Nm, full_matrices=False)[0]
+    worst = 0.0
+    for seed in range(6):
+        rng = np.random.default_rng(seed)
+        sig = 10 ** rng.normal(0.7, 0.3, U_fit.shape[1])
+        noisy = []
+        for _ in range(R):
+            x = rng.normal(size=n_tau)
+            x[1:-1] += U_fit @ (sig * rng.normal(size=len(sig)))
+            noisy.append(G + np.sqrt(R) * 1e-4 * x)
+        worst = max(worst, fit_ranks(np.array(noisy))[1])
+    print(f"correlated noise: largest sum |c| / 2 max |g| over 6 seeds {worst:.2f}")
+    assert worst < 10, worst
 else:
     R, rng = mpi.size, np.random.default_rng(100 + mpi.rank)
     mine = sample(rng, R)

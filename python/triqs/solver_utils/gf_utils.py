@@ -208,10 +208,12 @@ def fit_gf_dlr_moments(g_tau, mesh, moments, jackknife):
     estimate of g_tau without its own measurements (the solver's G_tau_jack / F_tau_jack). The ranks sample
     independently, so the jackknife variance of the fit's singular directions is their measured noise, correlations
     between tau bins included. The fit keeps the leading k directions, k the smallest estimated error of g on the bins
-    (unbiased risk: a kept direction costs its variance, a dropped one its squared coefficient less its variance),
-    the largest k of the measured elements for every element, so one linear map keeps the symmetries between them.
-    On one rank the noise is not measured and the whole basis is kept. An element the estimator never reaches (zero
-    off-diagonal Delta) is its held moments alone. Derivation: quantum_espresso Materials/notes/dlr_fit.tex. Returns
+    (unbiased risk: a kept direction costs its variance, a dropped one its squared coefficient less its variance, but at
+    most (s_j B)^2, the most a g with sum |c| <= B puts on direction j of singular value s_j; B = 2.5 max |g(tau)| on
+    the diagonal, as positive spectral weight gives sum |c| <= 2 max |g| and noise-free DLR fits of it reach 1.25 times
+    that, and sqrt(B_ii B_jj) off it), the largest k of the measured elements for every element, so one linear map
+    keeps the symmetries between them. On one rank the noise is not measured and the whole basis is kept. An element
+    the estimator never reaches (zero off-diagonal Delta) is its held moments alone. Derivation: quantum_espresso Materials/notes/dlr_fit.tex. Returns
     the BlockGf of DLR coefficients on MeshDLR(mesh). Reports the rank, the measured noise of the kept directions
     against the residual outside the basis (equal for noise uncorrelated between bins) and sum |c| / 2 max |g(tau)| of
     the diagonal (~1 for positive spectral weight; >> 1: noise in the coefficients)."""
@@ -235,7 +237,7 @@ def fit_gf_dlr_moments(g_tau, mesh, moments, jackknife):
     if n <= p:
         raise ValueError(f"fit_gf_dlr_moments: {n} bins for {p} DLR directions; raise n_tau")
 
-    blocks, Y, Yj, C_p, measured = [], [], [], [], []
+    blocks, Y, Yj, C_p, measured, bound = [], [], [], [], [], []
     for bl, g in g_tau:
         G = g.data.reshape(n_tau, -1)
         c_p = (np.linalg.lstsq(A, np.reshape(moments[bl], (n_mom, -1)), rcond=None)[0] if n_mom
@@ -245,15 +247,19 @@ def fit_gf_dlr_moments(g_tau, mesh, moments, jackknife):
         Yj.append(jackknife[bl].data.reshape(n_tau, -1)[1:-1] - K @ c_p)
         C_p.append(c_p)
         measured.append(np.any(G != 0, axis=0))
-    Y, measured = np.concatenate(Y, axis=1), np.concatenate(measured)
+        d = 2.5 * np.abs(G[:, np.arange(g.target_shape[0]) * (g.target_shape[0] + 1)]).max(0)
+        bound.append(np.sqrt(np.outer(d, d)).ravel())
+    Y, measured, bound = np.concatenate(Y, axis=1), np.concatenate(measured), np.concatenate(bound)
     b = U.T @ Y
     white = np.sqrt((np.sum(np.abs(Y)**2, axis=0) - np.sum(np.abs(b)**2, axis=0))[measured].max(initial=0) / (n - p))
     if mpi.size > 1:
         bj = np.array(mpi.world.allgather(U.T @ np.concatenate(Yj, axis=1)))
         var = (mpi.size - 1) * np.mean(np.abs(bj - bj.mean(axis=0))**2, axis=0)
-        # risk[k]: kept directions j < k cost var_j, dropped ones |b_j|^2 - var_j
+        # risk[k]: kept directions j < k cost var_j, dropped ones |b_j|^2 - var_j, but at most the (s_j B)^2 a physical
+        # g puts there: noise correlated between bins otherwise passes for signal on directions of tiny s_j
+        drop = np.minimum(np.abs(b)**2 - var, (s[:, None] * bound[None])**2)
         kept = np.concatenate([np.zeros((1, b.shape[1])), np.cumsum(var, axis=0)])
-        dropped = np.concatenate([np.cumsum((np.abs(b)**2 - var)[::-1], axis=0)[::-1], np.zeros((1, b.shape[1]))])
+        dropped = np.concatenate([np.cumsum(drop[::-1], axis=0)[::-1], np.zeros((1, b.shape[1]))])
         k = int(np.argmin(kept + dropped, axis=0)[measured].max(initial=0))
         noise = f"measured noise of the kept directions {np.sqrt(var[:k, measured].max(initial=0)):.1e}"
     else:
