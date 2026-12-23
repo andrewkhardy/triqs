@@ -211,8 +211,8 @@ def fit_gf_dlr_moments(g_tau, mesh, moments, jackknife):
     (unbiased risk: a kept direction costs its variance, a dropped one its squared coefficient less its variance, but at
     most (s_j B)^2, the most a g with sum |c| <= B puts on direction j of singular value s_j; B = 2.5 max |g(tau)| on
     the diagonal, as positive spectral weight gives sum |c| <= 2 max |g| and noise-free DLR fits of it reach 1.25 times
-    that, and sqrt(B_ii B_jj) off it), the largest k of the measured elements for every element, so one linear map
-    keeps the symmetries between them. On one rank the noise is not measured and the whole basis is kept. An element
+    that, and sqrt(B_ii B_jj) off it), summed over the measured elements: one k, so one linear map keeps the
+    symmetries between them, and a small element (a decayed anomalous part) does not set the noise of the others. On one rank the noise is not measured and the whole basis is kept. An element
     the estimator never reaches (zero off-diagonal Delta) is its held moments alone. Derivation: quantum_espresso Materials/notes/dlr_fit.tex. Returns
     the BlockGf of DLR coefficients on MeshDLR(mesh). Reports the rank, the measured noise of the kept directions
     against the residual outside the basis (equal for noise uncorrelated between bins) and sum |c| / 2 max |g(tau)| of
@@ -260,7 +260,7 @@ def fit_gf_dlr_moments(g_tau, mesh, moments, jackknife):
         drop = np.minimum(np.abs(b)**2 - var, (s[:, None] * bound[None])**2)
         kept = np.concatenate([np.zeros((1, b.shape[1])), np.cumsum(var, axis=0)])
         dropped = np.concatenate([np.cumsum(drop[::-1], axis=0)[::-1], np.zeros((1, b.shape[1]))])
-        k = int(np.argmin(kept + dropped, axis=0)[measured].max(initial=0))
+        k = int(np.argmin((kept + dropped)[:, measured].sum(axis=1)))
         noise = f"measured noise of the kept directions {np.sqrt(var[:k, measured].max(initial=0)):.1e}"
     else:
         k = p

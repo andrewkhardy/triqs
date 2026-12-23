@@ -24,15 +24,18 @@ def sample(rng, R):
     return G + np.sqrt(R) * amp * (rng.normal(size=n_tau) + 0.1 * g_poles(rng.uniform(-8, 8, 40)) @ rng.normal(size=40))
 
 
-def block(x):
-    g = BlockGf(name_list=['a'], block_list=[Gf(mesh=MeshImTime(beta, 'Fermion', n_tau), target_shape=[1, 1])])
-    g['a'].data[:, 0, 0] = x
+def block(x):  # x(tau), or a matrix x_ab(tau)
+    x = x.reshape(n_tau, *(x.shape[1:] or (1, 1)))
+    g = BlockGf(name_list=['a'], block_list=[Gf(mesh=MeshImTime(beta, 'Fermion', n_tau), target_shape=x.shape[1:])])
+    g['a'].data[:] = x
     return g
 
 
 def fit(mean, jack):
-    c = gu.fit_gf_dlr_moments(block(mean), mesh, {'a': [np.eye(1)]}, block(jack))['a']
-    return make_gf_imtime(c, n_tau).data[:, 0, 0].real, np.abs(c.data).sum() / (2 * np.abs(mean).max())
+    """g(tau) and sum |c| / 2 max |g|, of the element 0, 0"""
+    g = block(mean)
+    c = gu.fit_gf_dlr_moments(g, mesh, {'a': [np.eye(g['a'].target_shape[0])]}, block(jack))['a']
+    return make_gf_imtime(c, n_tau).data[:, 0, 0].real, np.abs(c.data[:, 0, 0]).sum() / (2 * np.abs(mean).max())
 
 
 def fit_ranks(samples):
@@ -84,17 +87,33 @@ if mpi.size == 1:
     K = make_gf_imtime(unit, n_tau).data.real
     Nm = np.linalg.svd(-(K[:1] + K[-1:]))[2][1:].T
     U_fit = np.linalg.svd(K[1:-1] @ Nm, full_matrices=False)[0]
+
+    def correlated(rng, sig):
+        x = rng.normal(size=n_tau)
+        x[1:-1] += U_fit @ (sig * rng.normal(size=len(sig)))
+        return np.sqrt(R) * 1e-4 * x
+
     worst = 0.0
     for seed in range(6):
         rng = np.random.default_rng(seed)
         sig = 10 ** rng.normal(0.7, 0.3, U_fit.shape[1])
-        noisy = []
-        for _ in range(R):
-            x = rng.normal(size=n_tau)
-            x[1:-1] += U_fit @ (sig * rng.normal(size=len(sig)))
-            noisy.append(G + np.sqrt(R) * 1e-4 * x)
-        worst = max(worst, fit_ranks(np.array(noisy))[1])
+        worst = max(worst, fit_ranks(np.array([G + correlated(rng, sig) for _ in range(R)]))[1])
     print(f"correlated noise: largest sum |c| / 2 max |g| over 6 seeds {worst:.2f}")
+    assert worst < 10, worst
+
+    # a Nambu G whose anomalous part has decayed to 1e-9: its own noise, far below its bound sqrt(B_00 B_11), must not
+    # set the rank of the normal part
+    F = g_poles(np.array([.2, .7])) @ np.array([.6, .4]) - g_poles(np.array([-.2, -.7])) @ np.array([.6, .4])
+    worst = 0.0
+    for seed in range(6):
+        rng = np.random.default_rng(seed)
+        sig = 10 ** rng.normal(0.7, 0.3, U_fit.shape[1])
+        samples = np.zeros((R, n_tau, 2, 2))
+        for x in samples:
+            x[:, 0, 0], x[:, 1, 1] = G + correlated(rng, sig), G + correlated(rng, sig)
+            x[:, 0, 1] = x[:, 1, 0] = 1e-9 * (F + correlated(rng, sig))
+        worst = max(worst, fit_ranks(samples)[1])
+    print(f"decayed anomalous part: largest sum |c| / 2 max |g| over 6 seeds {worst:.2f}")
     assert worst < 10, worst
 else:
     R, rng = mpi.size, np.random.default_rng(100 + mpi.rank)
